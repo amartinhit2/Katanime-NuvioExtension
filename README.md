@@ -24,10 +24,14 @@ de `Range` para pausar, buscar y reanudar.
   entradas de Katanime como `Shingeki no Kyojin` a partir de `Attack on Titan`.
 - Proxy propio para Mega con `HTTP Range`, CORS y `Content-Type` correcto.
 - Cache en memoria de busquedas, metadatos, episodios y atributos de Mega.
-- Pagina de inicio con la URL del manifest, URLs de la red local y boton de copiar.
+- Pagina de inicio publica en español con estado del servicio, instrucciones de
+  instalacion, limites de uso, aviso legal y boton de copiar la URL.
+- Proteccion contra abuso: limites por IP y globales, concurrencia acotada,
+  cuota diaria de trafico persistida y endpoints de depuracion ocultos.
 - Funciona en Windows, Linux y macOS con Node.js.
-- Incluye `Dockerfile` y `docker-compose.yml` para dejarlo funcionando en un
-  mini PC o servidor Linux con Tailscale.
+- Incluye `Dockerfile` y un `docker-compose.yml` endurecido (sin privilegios,
+  solo lectura, limites de CPU/RAM) para un mini PC o servidor Linux con
+  Tailscale Funnel.
 
 ---
 
@@ -94,6 +98,10 @@ se sube al repositorio (esta en `.gitignore`).
 | `port` | `7000` | Puerto HTTP del addon. |
 | `host` | `0.0.0.0` | Interfaz de escucha. `0.0.0.0` permite acceso desde la LAN. |
 | `publicUrl` | vacio | URL publica o de LAN que se usara en el manifest y en los enlaces. Si esta vacio se deduce de la peticion. |
+| `publicMode` | `false` | Modo publico: oculta IPs internas, bloquea `/api/*` sin token y muestra avisos de uso. Se activa solo si `publicUrl` tiene valor. |
+| `adminToken` | vacio | Token para `/api/resolve`, `/api/test` y `/health?verbose`. Sin el, esas rutas quedan ocultas en modo publico. |
+| `repoUrl` | vacio | Enlace al repositorio que se muestra en la pagina publica. |
+| `contactEmail` | vacio | Contacto para retiradas de contenido en la pagina publica. |
 | `secret` | vacio | Clave para firmar los enlaces del proxy. Si esta vacio se genera en `.data/secret`. |
 | `language` | `es-ES,es;q=0.9` | Cabecera `Accept-Language` para las peticiones a Katanime. |
 | `maxStreams` | `3` | Maximo de fuentes devueltas por episodio. |
@@ -110,6 +118,30 @@ se sube al repositorio (esta en `.gitignore`).
 | `katanime.baseUrl` | `https://katanime.net` | URL base del sitio. |
 | `mega.maxConnections` | `1` | Conexiones simultaneas por descarga de Mega. |
 
+### Limites (`limits`)
+
+Se aplican por IP y por instancia. Con `limits.enabled: false` se desactivan
+todos (no recomendado en modo publico).
+
+| Campo | Por defecto | Descripcion |
+| --- | --- | --- |
+| `catalogPerMinute` | `60` | Peticiones de catalogo por IP y minuto. |
+| `metaPerMinute` | `30` | Fichas por IP y minuto. |
+| `streamPerMinute` | `40` | Fuentes por IP y minuto. |
+| `megaPerMinute` | `120` | Peticiones al proxy `/mega` por IP y minuto. |
+| `apiPerMinute` | `10` | Peticiones a `/api/*` (solo admin). |
+| `pagePerMinute` | `120` | Pagina, manifest y health por IP y minuto. |
+| `globalPerMinute` | `600` | Techo global de peticiones por minuto. |
+| `maxConcurrentJobs` | `6` | Scraping/resolucion simultanea en toda la instancia. |
+| `maxConcurrentStreamsGlobal` | `8` | Reproducciones simultaneas totales. |
+| `maxConcurrentStreamsPerIp` | `3` | Reproducciones simultaneas por IP. |
+| `dailyBandwidthGb` | `60` | Trafico diario total antes de cortar `/mega` (`0` = sin limite). |
+| `perIpDailyBandwidthGb` | `20` | Trafico diario por IP (`0` = sin limite). |
+| `maxSearchLength` | `64` | Longitud maxima del parametro `search`. |
+| `maxSkip` | `1000` | Tope de paginacion del catalogo. |
+| `trustProxy` | `true` | Usa `X-Forwarded-For` (necesario con Tailscale Funnel). |
+| `maxConnections` | `200` | Conexiones TCP simultaneas del servidor HTTP. |
+
 ### Variables de entorno
 
 Tienen prioridad sobre `config.json`:
@@ -119,6 +151,14 @@ Tienen prioridad sobre `config.json`:
 | `PORT` | `port` |
 | `HOST` | `host` |
 | `PUBLIC_URL` | `publicUrl` |
+| `PUBLIC_MODE` | `publicMode` (`true`/`false`) |
+| `ADMIN_TOKEN` | `adminToken` |
+| `REPO_URL` | `repoUrl` |
+| `CONTACT_EMAIL` | `contactEmail` |
+| `DAILY_BANDWIDTH_GB` | `limits.dailyBandwidthGb` |
+| `PER_IP_DAILY_BANDWIDTH_GB` | `limits.perIpDailyBandwidthGb` |
+| `MAX_CONCURRENT_STREAMS` | `limits.maxConcurrentStreamsGlobal` |
+| `RATE_LIMIT_DISABLED` | Desactiva todos los limites si tiene valor. |
 | `SECRET` | `secret` |
 | `TMDB_API_KEY` | `tmdbApiKey` |
 | `LOG_LEVEL` | `debug`, `info`, `warn` o `error` |
@@ -390,8 +430,43 @@ tailscale serve reset
 ```
 
 El dispositivo donde uses Nuvio debe tener Tailscale activo y estar en tu tailnet.
-Si la TV no permite instalar Tailscale, usa Cloudflare Tunnel o Tailscale Funnel
-(ten en cuenta que Funnel publica el addon en Internet).
+Si la TV no permite instalar Tailscale, usa la seccion de Funnel.
+
+### Tailscale Funnel (acceso publico)
+
+Funnel publica el addon en Internet con HTTPS y sin abrir puertos en el router.
+Es la opcion pensada para una instancia publica.
+
+1. Activa **HTTPS Certificates** y **Funnel** en la pagina DNS de la admin de
+   Tailscale.
+2. En el mini PC:
+
+```bash
+tailscale funnel --bg 7000
+tailscale funnel status
+```
+
+3. Copia la URL que muestra el comando y ponla en `.env`:
+
+```env
+PUBLIC_URL=https://mini-pc.tailxxxx.ts.net
+PUBLIC_MODE=true
+ADMIN_TOKEN=cambia-esto-por-un-token-largo
+```
+
+4. Reinicia el contenedor:
+
+```bash
+docker compose up -d
+```
+
+Funnel solo publica en los puertos `443`, `8443` y `10000`, siempre con HTTPS. El
+addon sigue escuchando en `7000` en local y Funnel hace el salto.
+
+Para desactivarlo: `tailscale funnel reset`.
+
+> Con Funnel, cualquiera que tenga la URL puede instalar el addon. Deja los
+> limites activos y no pongas `ADMIN_TOKEN` en la pagina publica.
 
 ### Cloudflare Tunnel
 
@@ -427,21 +502,27 @@ Si usas Caddy, Nginx o similar, apunta el proxy a `http://127.0.0.1:7000` y defi
 
 ## Endpoints
 
-| Ruta | Descripcion |
-| --- | --- |
-| `GET /` | Pagina de inicio con la URL del manifest y estado. |
-| `GET /manifest.json` | Manifest del addon. |
-| `GET /catalog/series/katanime-series.json` | Catalogo de series. Acepta `search=` y `skip=` como extra. |
-| `GET /catalog/movie/katanime-movies.json` | Catalogo de peliculas. Acepta `search=` y `skip=` como extra. |
-| `GET /meta/series/katanime:<slug>.json` | Ficha con sinopsis, portada y episodios con miniatura. |
-| `GET /meta/movie/katanime:<slug>.json` | Ficha de una pelicula. |
-| `GET /stream/series/:id.json` | Fuentes de una serie. Formato: `tt123:2:1`, `kitsu:123:2:1`, `mal:21:1:1`, `anilist:16498:1:1`, `katanime:<slug>:1:1`. |
-| `GET /stream/movie/:id.json` | Fuentes de una pelicula. Formato: `tt5311514`, `mal:32281`, `katanime:<slug>`. |
-| `GET /mega/:token` | Proxy del archivo de Mega con soporte `Range`, `HEAD` y CORS. |
-| `GET /api/resolve?type=series&id=tt123:2:1&debug=1` | Resolucion con informacion de diagnostico. |
-| `GET /api/test?title=Attack%20on%20Titan&season=2&episode=1` | Prueba la busqueda por titulo sin depender de Nuvio. |
-| `GET /health` | Estado, version, memoria y configuracion basica. |
-| `GET /logo.svg` | Logo del addon. |
+| Ruta | Descripcion | Publico |
+| --- | --- | --- |
+| `GET /` | Pagina de inicio con la URL del manifest, estado y aviso legal. | Si |
+| `GET /manifest.json` | Manifest del addon. | Si |
+| `GET /catalog/series/katanime-series.json` | Catalogo de series. Acepta `search=` y `skip=` como extra. | Si |
+| `GET /catalog/movie/katanime-movies.json` | Catalogo de peliculas. Acepta `search=` y `skip=` como extra. | Si |
+| `GET /meta/series/katanime:<slug>.json` | Ficha con sinopsis, portada y episodios con miniatura. | Si |
+| `GET /meta/movie/katanime:<slug>.json` | Ficha de una pelicula. | Si |
+| `GET /stream/series/:id.json` | Fuentes de una serie. Formato: `tt123:2:1`, `kitsu:123:2:1`, `mal:21:1:1`, `anilist:16498:1:1`, `katanime:<slug>:1:1`. | Si |
+| `GET /stream/movie/:id.json` | Fuentes de una pelicula. Formato: `tt5311514`, `mal:32281`, `katanime:<slug>`. | Si |
+| `GET /mega/:token` | Proxy del archivo de Mega con soporte `Range`, `HEAD` y CORS. Devuelve `429` con `Retry-After` al superar un limite. | Si |
+| `GET /health` | Estado minimo (sin IPs ni rutas internas). `?token=ADMIN_TOKEN` anade memoria, bloqueos, IP detectada y configuracion. | Si (basico) |
+| `GET /robots.txt` | Evita que los bots indexen catalogo, meta, stream, mega y api. | Si |
+| `GET /logo.svg` | Logo del addon. | Si |
+| `GET /api/resolve?type=series&id=tt123:2:1&debug=1` | Resolucion con informacion de diagnostico. Devuelve `404` sin token en modo publico. | Solo admin |
+| `GET /api/test?title=Attack%20on%20Titan&season=2&episode=1` | Prueba de busqueda por titulo. Devuelve `404` sin token en modo publico. | Solo admin |
+
+En modo publico, `catalog`, `meta` y `stream` devuelven `200` con resultado
+vacio y cabeceras `X-RateLimit-*` cuando se supera un limite: asi Nuvio no
+interpreta el addon como roto. `/mega` devuelve `429` porque el reproductor
+puede esperar y reintentar.
 
 Ejemplos:
 
@@ -452,6 +533,45 @@ curl "http://127.0.0.1:7000/catalog/series/katanime-series/search=jujutsu.json"
 curl "http://127.0.0.1:7000/meta/series/katanime:jujutsu-kaisen-2nd-season.json"
 curl -H "Range: bytes=0-63" "http://127.0.0.1:7000/mega/TOKEN"
 curl "http://127.0.0.1:7000/api/resolve?type=series&id=tt12343534:2:1&debug=1"
+```
+
+---
+
+## Proteccion contra abuso (Tailscale Funnel)
+
+Con Funnel la URL es publica: cualquier persona que la consiga puede instalar el
+addon. Estos mecanismos evitan que eso se convierta en un problema para tu mini
+PC o tu cuota de Mega:
+
+| Riesgo | Proteccion |
+| --- | --- |
+| Descargas por el proxy que agotan la cuota de Mega | Cuota diaria global y por IP (`dailyBandwidthGb`, `perIpDailyBandwidthGb`), persistida en `.data/usage.json`. Ademas, maximo de reproducciones simultaneas. |
+| Inundacion de peticiones (DoS) | Limites por minuto y un techo global, concurrencia acotada, timeouts de servidor y `maxConnections`. |
+| Scraping masivo del catalogo | Limites de catalogo/meta/stream por IP, tope de longitud de busqueda y de paginacion, y `robots.txt`. |
+| Exposicion de informacion interna | `publicMode` oculta IPs de LAN y desactiva enlaces de depuracion; `/api/*` y el `/health` detallado requieren `ADMIN_TOKEN`. |
+| Fallo 0-day en Node/megajs | Contenedor `read_only`, `cap_drop: ALL`, `no-new-privileges`, `pids_limit`, `mem_limit`, `cpus` y `tmpfs` solo en `/tmp`. |
+
+Puntos importantes:
+
+- **No hay autenticacion en el addon**. Tailscale Funnel no pide login: la URL
+  es la unica barrera. No publiques `ADMIN_TOKEN` ni rutas `/api/*` en la pagina.
+- **La IP se toma de la ultima entrada de `X-Forwarded-For`**. Asi un cliente no
+  puede falsificarla para evadir el limite por IP. Solo con `trustProxy: false`
+  se ignoran cabeceras proxy (util si sirves directamente sin Funnel).
+- **La cuota se resetea al cambiar de dia** en la zona horaria del contenedor
+  (`TZ=Europe/Madrid`). Con `0` en los GB se desactiva ese limite.
+- **Stremio/Nuvio toleran mal los HTTP errors**: por eso los limites en
+  catalogo/meta/stream devuelven resultados vacios con `200`. El proxy `/mega`
+  devuelve `429` con `Retry-After`.
+- El estado publico de `/health` muestra solo version, uptime, reproducciones
+  activas, trafico del dia y si los limites estan activos.
+
+Para verificarlo tras desplegar:
+
+```bash
+curl https://TU-URL.ts.net/health
+curl https://TU-URL.ts.net/health?token=ADMIN_TOKEN
+curl -I https://TU-URL.ts.net/robots.txt
 ```
 
 ---
@@ -555,15 +675,23 @@ es el ultimo respaldo.
 - La estructura de Katanime y Mega puede cambiar y romper el scraping.
 - Los enlaces `/mega/...` caducan segun `tokenTtlHours`.
 - El rendimiento depende del ancho de banda de Mega y de tu servidor.
+- En una instancia publica los limites pueden devolver resultados vacios
+  temporalmente; ajusta `limits` segun el numero de usuarios reales.
 
 ---
 
 ## Aviso legal
 
 Este proyecto es solo para uso personal y educativo. No aloja, sube ni distribuye
-contenido: únicamente enlaza archivos que Katanime publica en Mega.
+contenido: únicamente enlaza archivos que Katanime publica en Mega. Si publicas
+una instancia con Tailscale Funnel, hazlo bajo tu responsabilidad y mantien los
+limites de uso activos.
 
 No esta afiliado a Katanime, Nuvio, Stremio ni Mega. Respeta las leyes de tu pais y
-los terminos de servicio de los sitios que uses. Si eres titular de derechos y
-consideras que se enlaza contenido no autorizado, contacta con el sitio que aloja
-el contenido.
+los terminos de servicio de los sitios que uses. El servicio se ofrece "tal cual",
+sin garantia de disponibilidad ni soporte, y puede limitar o bloquear trafico para
+proteger la infraestructura.
+
+Si eres titular de derechos y quieres retirar un enlace, contacta con el sitio que
+aloja el contenido. En una instancia publica puedes indicar tu correo en
+`CONTACT_EMAIL` para que aparezca en la pagina de inicio.

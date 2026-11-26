@@ -12,6 +12,10 @@ const DEFAULTS = {
   port: 7000,
   host: '0.0.0.0',
   publicUrl: '',
+  publicMode: false,
+  adminToken: '',
+  repoUrl: '',
+  contactEmail: '',
   secret: '',
   language: 'es-ES,es;q=0.9',
   maxStreams: 3,
@@ -32,6 +36,27 @@ const DEFAULTS = {
   mega: {
     maxConnections: 1,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  },
+  limits: {
+    enabled: true,
+    trustProxy: true,
+    catalogPerMinute: 60,
+    metaPerMinute: 30,
+    streamPerMinute: 40,
+    megaPerMinute: 120,
+    apiPerMinute: 10,
+    pagePerMinute: 120,
+    globalPerMinute: 600,
+    maxConcurrentJobs: 6,
+    jobWaitMs: 1500,
+    maxConcurrentStreamsGlobal: 8,
+    maxConcurrentStreamsPerIp: 3,
+    maxConnections: 200,
+    dailyBandwidthGb: 60,
+    perIpDailyBandwidthGb: 20,
+    maxSearchLength: 64,
+    minSearchLength: 2,
+    maxSkip: 1000
   }
 }
 
@@ -93,12 +118,25 @@ function loadConfig(overrides = {}) {
   config = deepMerge(config, overrides)
 
   const env = process.env
+  if (!config.limits || typeof config.limits !== 'object') config.limits = {}
   if (env.PORT) config.port = env.PORT
   if (env.HOST) config.host = env.HOST
   if (env.PUBLIC_URL) config.publicUrl = env.PUBLIC_URL
+  if (env.PUBLIC_MODE) config.publicMode = /^(1|true|yes|si|on)$/i.test(String(env.PUBLIC_MODE).trim())
   if (env.SECRET) config.secret = env.SECRET
+  if (env.ADMIN_TOKEN) config.adminToken = env.ADMIN_TOKEN
+  if (env.REPO_URL) config.repoUrl = env.REPO_URL
+  if (env.CONTACT_EMAIL) config.contactEmail = env.CONTACT_EMAIL
+  if (env.DAILY_BANDWIDTH_GB) config.limits.dailyBandwidthGb = env.DAILY_BANDWIDTH_GB
+  if (env.PER_IP_DAILY_BANDWIDTH_GB) config.limits.perIpDailyBandwidthGb = env.PER_IP_DAILY_BANDWIDTH_GB
+  if (env.MAX_CONCURRENT_STREAMS) config.limits.maxConcurrentStreamsGlobal = env.MAX_CONCURRENT_STREAMS
+  if (env.RATE_LIMIT_DISABLED) config.limits.enabled = false
   if (env.TMDB_API_KEY) config.tmdbApiKey = env.TMDB_API_KEY
   if (env.LOG_LEVEL) config.logLevel = env.LOG_LEVEL
+
+  const explicitPublicMode = Boolean(env.PUBLIC_MODE) ||
+    Object.prototype.hasOwnProperty.call(fromFile, 'publicMode') ||
+    Object.prototype.hasOwnProperty.call(overrides, 'publicMode')
 
   config.port = clampNumber(config.port, 1, 65535, 7000)
   config.maxStreams = clampNumber(config.maxStreams, 1, 10, 3)
@@ -108,8 +146,33 @@ function loadConfig(overrides = {}) {
   config.maxEpisodePages = clampNumber(config.maxEpisodePages, 1, 100, 60)
   config.tokenTtlHours = clampNumber(config.tokenTtlHours, 1, 168, 12)
   config.requestTimeoutMs = clampNumber(config.requestTimeoutMs, 3000, 60000, 15000)
+
+  config.limits.enabled = config.limits.enabled !== false
+  config.limits.trustProxy = config.limits.trustProxy !== false
+  config.limits.catalogPerMinute = clampNumber(config.limits.catalogPerMinute, 1, 6000, 60)
+  config.limits.metaPerMinute = clampNumber(config.limits.metaPerMinute, 1, 6000, 30)
+  config.limits.streamPerMinute = clampNumber(config.limits.streamPerMinute, 1, 6000, 40)
+  config.limits.megaPerMinute = clampNumber(config.limits.megaPerMinute, 1, 6000, 120)
+  config.limits.apiPerMinute = clampNumber(config.limits.apiPerMinute, 1, 6000, 10)
+  config.limits.pagePerMinute = clampNumber(config.limits.pagePerMinute, 1, 6000, 120)
+  config.limits.globalPerMinute = clampNumber(config.limits.globalPerMinute, 10, 60000, 600)
+  config.limits.maxConcurrentJobs = clampNumber(config.limits.maxConcurrentJobs, 1, 32, 6)
+  config.limits.jobWaitMs = clampNumber(config.limits.jobWaitMs, 100, 10000, 1500)
+  config.limits.maxConcurrentStreamsGlobal = clampNumber(config.limits.maxConcurrentStreamsGlobal, 1, 64, 8)
+  config.limits.maxConcurrentStreamsPerIp = clampNumber(config.limits.maxConcurrentStreamsPerIp, 1, 16, 3)
+  config.limits.maxConnections = clampNumber(config.limits.maxConnections, 10, 5000, 200)
+  config.limits.dailyBandwidthGb = clampNumber(config.limits.dailyBandwidthGb, 0, 100000, 60)
+  config.limits.perIpDailyBandwidthGb = clampNumber(config.limits.perIpDailyBandwidthGb, 0, 100000, 20)
+  config.limits.maxSearchLength = clampNumber(config.limits.maxSearchLength, 8, 120, 64)
+  config.limits.minSearchLength = clampNumber(config.limits.minSearchLength, 1, 10, 2)
+  config.limits.maxSkip = clampNumber(config.limits.maxSkip, 0, 100000, 1000)
+
   config.baseUrl = String(config.katanime.baseUrl || DEFAULTS.katanime.baseUrl).replace(/\/+$/g, '')
   config.publicUrl = String(config.publicUrl || '').replace(/\/+$/g, '')
+  config.publicMode = explicitPublicMode ? Boolean(config.publicMode) : Boolean(config.publicUrl)
+  config.adminToken = String(config.adminToken || '').trim()
+  config.repoUrl = /^https?:\/\//i.test(String(config.repoUrl || '').trim()) ? String(config.repoUrl).trim() : ''
+  config.contactEmail = String(config.contactEmail || '').trim().slice(0, 120)
   config.secret = String(config.secret || '').trim() || persistSecret()
 
   return config

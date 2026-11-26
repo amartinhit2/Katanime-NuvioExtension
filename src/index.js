@@ -1,10 +1,12 @@
 'use strict'
 
 const http = require('http')
+const crypto = require('crypto')
 const path = require('path')
 const { TtlCache } = require('./cache')
 const { KatanimeCatalog, parseCatalogExtra, slugFromCatalogId } = require('./catalog')
 const { loadConfig } = require('./config')
+const { Guard, clientIp } = require('./guard')
 const { HttpClient } = require('./http')
 const { KatanimeClient } = require('./katanime')
 const { createLogger } = require('./logger')
@@ -35,8 +37,9 @@ function createServices(config, logger) {
   const mega = new MegaService({ config, cache, logger })
   const catalog = new KatanimeCatalog({ config, http: httpClient, cache, logger, katanime })
   const resolver = new StreamResolver({ config, cache, logger, meta, katanime, mega })
+  const guard = new Guard({ config, logger })
 
-  return { cache, http: httpClient, katanime, meta, mega, catalog, resolver }
+  return { cache, http: httpClient, katanime, meta, mega, catalog, resolver, guard }
 }
 
 function corsHeaders() {
@@ -49,27 +52,68 @@ function corsHeaders() {
   }
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload)
   res.writeHead(status, {
     ...corsHeaders(),
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff'
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex',
+    ...extraHeaders
   })
   res.end(body)
 }
 
-function sendText(res, status, message) {
+function sendText(res, status, message, extraHeaders = {}) {
   const body = String(message)
   res.writeHead(status, {
     ...corsHeaders(),
     'Content-Type': 'text/plain; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    ...extraHeaders
   })
   res.end(body)
+}
+
+function rateHeaders(gate) {
+  const headers = {}
+  if (!gate || !gate.limit) return headers
+  headers['X-RateLimit-Limit'] = String(gate.limit)
+  headers['X-RateLimit-Remaining'] = String(Math.max(0, Number(gate.remaining) || 0))
+  if (!gate.allowed && gate.retryAfterSeconds) {
+    headers['Retry-After'] = String(gate.retryAfterSeconds)
+  }
+  return headers
+}
+
+// Los clientes de Stremio/Nuvio toleran mal los errores HTTP en catalog/meta/
+// stream, asi que cuando se supera el limite devolvemos un resultado vacio.
+// El coste para el servidor es minimo y el addon no queda "roto".
+function sendAddonEmpty(res, payload, gate) {
+  sendJson(res, 200, payload, rateHeaders(gate))
+}
+
+function sendTooManyRequests(res, message, retryAfterSeconds) {
+  const headers = { 'Retry-After': String(Math.max(1, Number(retryAfterSeconds) || 1)) }
+  sendText(res, 429, message, headers)
+}
+
+function safeEqual(left, right) {
+  const a = Buffer.from(String(left))
+  const b = Buffer.from(String(right))
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+function adminAllowed(req, requestUrl, config) {
+  if (!config.adminToken) return false
+  const header = String(req.headers.authorization || '')
+  const bearer = /^Bearer\s+(.+)$/i.exec(header)
+  const provided = String(requestUrl.searchParams.get('token') || '') || (bearer ? bearer[1].trim() : '')
+  if (!provided) return false
+  return safeEqual(provided, config.adminToken)
 }
 
 function withTimeout(promise, milliseconds, message) {
@@ -142,6 +186,7 @@ async function runApiTest(services, { title, season, episode, type }) {
 
 function createServer({ config, logger, services }) {
   const appServices = services || createServices(config, logger)
+  if (!appServices.guard) appServices.guard = new Guard({ config, logger })
 
   const handle = async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -164,12 +209,22 @@ function createServer({ config, logger, services }) {
       // Si el path tiene un porcentaje invalido, lo usamos tal cual.
     }
 
+    const ip = clientIp(req, { trustProxy: config.limits.trustProxy })
+    const guard = appServices.guard
+
     if (pathname === '/') {
+      const gate = guard.check('page', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones. Intentalo de nuevo en unos segundos.', gate.retryAfterSeconds)
+        return
+      }
       const html = renderLanding({
         config,
         manifestUrl: `${baseUrl}/manifest.json`,
         packageJson,
-        running: true
+        running: true,
+        publicMode: config.publicMode,
+        stats: guard.stats()
       })
       res.writeHead(200, {
         ...corsHeaders(),
@@ -178,6 +233,27 @@ function createServer({ config, logger, services }) {
         'X-Content-Type-Options': 'nosniff'
       })
       res.end(req.method === 'HEAD' ? undefined : html)
+      return
+    }
+
+    if (pathname === '/robots.txt') {
+      const body = [
+        'User-agent: *',
+        'Allow: /$',
+        'Disallow: /catalog/',
+        'Disallow: /meta/',
+        'Disallow: /stream/',
+        'Disallow: /mega/',
+        'Disallow: /api/',
+        ''
+      ].join('\n')
+      res.writeHead(200, {
+        ...corsHeaders(),
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'public, max-age=86400'
+      })
+      res.end(req.method === 'HEAD' ? undefined : body)
       return
     }
 
@@ -198,24 +274,56 @@ function createServer({ config, logger, services }) {
     }
 
     if (pathname === '/manifest.json') {
+      const gate = guard.check('page', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones. Intentalo de nuevo en unos segundos.', gate.retryAfterSeconds)
+        return
+      }
       sendJson(res, 200, buildManifest(baseUrl, packageJson))
       return
     }
 
     if (pathname === '/health') {
-      sendJson(res, 200, {
+      const gate = guard.check('page', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones. Intentalo de nuevo en unos segundos.', gate.retryAfterSeconds)
+        return
+      }
+      const stats = guard.stats()
+      const verbose = adminAllowed(req, requestUrl, config)
+      const payload = {
         ok: true,
         name: packageJson.name,
         version: packageJson.version,
-        node: process.version,
         uptimeSeconds: Math.round(process.uptime()),
-        memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
-        publicUrl: config.publicUrl || null,
-        tmdb: Boolean(config.tmdbApiKey),
-        maxStreams: config.maxStreams,
-        maxEpisodePages: config.maxEpisodePages,
-        catalog: true
-      })
+        streams: {
+          active: stats.activeStreams,
+          max: stats.maxConcurrentStreams
+        },
+        trafficToday: {
+          usedMb: Math.round(stats.traffic.totalBytes / 1024 / 1024),
+          limitGb: stats.traffic.globalLimitBytes
+            ? Math.round(stats.traffic.globalLimitBytes / 1024 / 1024 / 1024)
+            : 0
+        },
+        limitsEnabled: stats.enabled
+      }
+
+      if (verbose) {
+        payload.node = process.version
+        payload.memoryMb = Math.round(process.memoryUsage().rss / 1024 / 1024)
+        payload.publicUrl = config.publicUrl || null
+        payload.publicMode = config.publicMode
+        payload.tmdb = Boolean(config.tmdbApiKey)
+        payload.maxStreams = config.maxStreams
+        payload.maxEpisodePages = config.maxEpisodePages
+        payload.activeJobs = stats.activeJobs
+        payload.blocked = stats.blocked
+        payload.clientIp = ip
+        payload.forwardedFor = String(req.headers['x-forwarded-for'] || '') || null
+      }
+
+      sendJson(res, 200, payload)
       return
     }
 
@@ -225,7 +333,36 @@ function createServer({ config, logger, services }) {
         sendText(res, 400, 'Falta el token')
         return
       }
-      await appServices.mega.proxy(req, res, token)
+
+      const gate = guard.check('mega', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones al reproductor. Espera unos segundos.', gate.retryAfterSeconds)
+        return
+      }
+
+      const lease = guard.beginStream(ip)
+      if (!lease.ok) {
+        if (lease.reason === 'bandwidth') {
+          sendTooManyRequests(
+            res,
+            lease.scope === 'ip'
+              ? 'Has alcanzado el limite diario de trafico para tu conexion. Vuelve manana o cambia de red.'
+              : 'El servidor ha alcanzado su limite diario de trafico. Vuelve manana.',
+            3600
+          )
+        } else {
+          sendTooManyRequests(res, 'Hay demasiadas reproducciones activas. Espera unos segundos.', 5)
+        }
+        return
+      }
+
+      try {
+        await appServices.mega.proxy(req, res, token, {
+          onBytes: (amount) => guard.addBytes(ip, amount)
+        })
+      } finally {
+        lease.release()
+      }
       return
     }
 
@@ -234,18 +371,40 @@ function createServer({ config, logger, services }) {
     if (catalogMatch) {
       const type = catalogMatch[1].toLowerCase()
       const catalogId = catalogMatch[2]
+
+      const gate = guard.check('catalog', ip)
+      if (!gate.allowed) {
+        sendAddonEmpty(res, { metas: [] }, gate)
+        return
+      }
+
       const extra = parseCatalogExtra(catalogMatch[3], requestUrl.searchParams)
-      const search = String(extra.search || '').replace(/\s+/g, ' ').trim()
-      const skip = Math.max(0, Number(extra.skip) || 0)
+      let search = String(extra.search || '').replace(/\s+/g, ' ').trim()
+      if (search.length > config.limits.maxSearchLength) {
+        search = search.slice(0, config.limits.maxSearchLength)
+      }
+      if (search && search.length < config.limits.minSearchLength) {
+        sendJson(res, 200, { metas: [] }, rateHeaders(gate))
+        return
+      }
+      const skip = Math.min(config.limits.maxSkip, Math.max(0, Number(extra.skip) || 0))
+
+      const job = await guard.beginJob()
+      if (!job) {
+        sendAddonEmpty(res, { metas: [] }, gate)
+        return
+      }
 
       try {
         const metas = search
           ? await appServices.catalog.search({ type, query: search, skip })
           : await appServices.catalog.browse({ type, skip })
-        sendJson(res, 200, { metas })
+        sendJson(res, 200, { metas }, rateHeaders(gate))
       } catch (error) {
         logger.error(`[catalog] ${type} ${catalogId}: ${error.message}`)
-        sendJson(res, 200, { metas: [] })
+        sendJson(res, 200, { metas: [] }, rateHeaders(gate))
+      } finally {
+        guard.endJob(job)
       }
       return
     }
@@ -258,8 +417,20 @@ function createServer({ config, logger, services }) {
       const id = metaMatch[2]
       const slug = slugFromCatalogId(id)
 
-      if (!slug) {
-        sendJson(res, 200, { meta: null })
+      const gate = guard.check('meta', ip)
+      if (!gate.allowed) {
+        sendAddonEmpty(res, { meta: null }, gate)
+        return
+      }
+
+      if (!slug || !/^[a-z0-9][a-z0-9-]{0,199}$/i.test(slug)) {
+        sendJson(res, 200, { meta: null }, rateHeaders(gate))
+        return
+      }
+
+      const job = await guard.beginJob()
+      if (!job) {
+        sendAddonEmpty(res, { meta: null }, gate)
         return
       }
 
@@ -269,10 +440,12 @@ function createServer({ config, logger, services }) {
           Math.max(config.requestTimeoutMs * 6, 90000),
           'Tiempo de espera agotado cargando la ficha del anime'
         )
-        sendJson(res, 200, { meta })
+        sendJson(res, 200, { meta }, rateHeaders(gate))
       } catch (error) {
         logger.error(`[meta] ${type} ${id}: ${error.message}`)
-        sendJson(res, 200, { meta: null })
+        sendJson(res, 200, { meta: null }, rateHeaders(gate))
+      } finally {
+        guard.endJob(job)
       }
       return
     }
@@ -284,18 +457,50 @@ function createServer({ config, logger, services }) {
       const type = streamMatch[1].toLowerCase()
       const id = streamMatch[2]
 
+      const gate = guard.check('stream', ip)
+      if (!gate.allowed) {
+        sendAddonEmpty(res, { streams: [] }, gate)
+        return
+      }
+
+      if (!id || id.length > 300) {
+        sendJson(res, 200, { streams: [] }, rateHeaders(gate))
+        return
+      }
+
+      const job = await guard.beginJob()
+      if (!job) {
+        sendAddonEmpty(res, { streams: [] }, gate)
+        return
+      }
+
       try {
         const result = await withTimeout(
           appServices.resolver.resolve({ type, id, baseUrl }),
           Math.max(config.requestTimeoutMs * 3, 45000),
           'Tiempo de espera agotado resolviendo el episodio'
         )
-        sendJson(res, 200, { streams: result.streams })
+        sendJson(res, 200, { streams: result.streams }, rateHeaders(gate))
       } catch (error) {
         logger.error(`[stream] ${type} ${id}: ${error.message}`)
-        sendJson(res, 200, { streams: [] })
+        sendJson(res, 200, { streams: [] }, rateHeaders(gate))
+      } finally {
+        guard.endJob(job)
       }
       return
+    }
+
+    if (pathname === '/api/resolve' || pathname === '/api/test') {
+      const allowed = adminAllowed(req, requestUrl, config) || (!config.adminToken && !config.publicMode)
+      if (!allowed) {
+        sendJson(res, 404, { error: 'Ruta no encontrada' })
+        return
+      }
+      const gate = guard.check('api', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones a la API de pruebas.', gate.retryAfterSeconds)
+        return
+      }
     }
 
     if (pathname === '/api/resolve') {
@@ -348,9 +553,11 @@ function createServer({ config, logger, services }) {
   })
 
   server.timeout = 0
-  server.requestTimeout = 0
-  server.headersTimeout = 30000
-  server.keepAliveTimeout = 10000
+  server.requestTimeout = 30000
+  server.headersTimeout = 20000
+  server.keepAliveTimeout = 5000
+  server.maxHeadersCount = 64
+  server.maxConnections = config.limits.maxConnections
 
   return { server, services: appServices }
 }
@@ -405,6 +612,11 @@ function start(overrides = {}) {
     if (shuttingDown) return
     shuttingDown = true
     logger.info(`Recibido ${signal}, cerrando servidor...`)
+    try {
+      services.guard.flush()
+    } catch {
+      // Si falla el guardado del consumo no bloqueamos el apagado.
+    }
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(0), 4000).unref()
   }

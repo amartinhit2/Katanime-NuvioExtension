@@ -5,19 +5,47 @@ services:
     container_name: katanime-mega
     restart: unless-stopped
     init: true
+    stop_grace_period: 15s
+
+    # Endurecimiento del contenedor: sin escritura en el sistema de archivos,
+    # sin privilegios y con limites de CPU, memoria y procesos.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.50"
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 2048
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+
     ports:
       # Si solo quieres acceso por Tailscale, puedes cerrar la LAN asi:
-      #   "127.0.0.1:7000:7000"  y usar Tailscale Serve para HTTPS.
+      #   "127.0.0.1:7000:7000"  y usar Tailscale Serve/Funnel para HTTPS.
       - "7000:7000"
     environment:
       - TZ=${TZ:-Europe/Madrid}
       - PUBLIC_URL=${PUBLIC_URL:-}
+      - PUBLIC_MODE=${PUBLIC_MODE:-}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - REPO_URL=${REPO_URL:-}
+      - CONTACT_EMAIL=${CONTACT_EMAIL:-}
       - TMDB_API_KEY=${TMDB_API_KEY:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - PORT=7000
       - HOST=0.0.0.0
+      - NODE_OPTIONS=--max-old-space-size=384
+      - DAILY_BANDWIDTH_GB=${DAILY_BANDWIDTH_GB:-60}
+      - PER_IP_DAILY_BANDWIDTH_GB=${PER_IP_DAILY_BANDWIDTH_GB:-20}
+      - MAX_CONCURRENT_STREAMS=${MAX_CONCURRENT_STREAMS:-8}
     volumes:
-      # Persiste el secreto que firma los enlaces de /mega entre reinicios.
+      # Persiste el secreto que firma los enlaces de /mega y el consumo diario.
       - katanime-data:/app/.data
       # Configuracion opcional. Crea antes ./config.json en el host y
       # descomenta estas lineas si quieres usar el archivo completo:

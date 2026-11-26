@@ -2,6 +2,10 @@
   "port": 7000,
   "host": "0.0.0.0",
   "publicUrl": "",
+  "publicMode": false,
+  "adminToken": "",
+  "repoUrl": "",
+  "contactEmail": "",
   "secret": "",
   "language": "es-ES,es;q=0.9",
   "maxStreams": 3,
@@ -22,5 +26,26 @@
   "mega": {
     "maxConnections": 1,
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },
+  "limits": {
+    "enabled": true,
+    "trustProxy": true,
+    "catalogPerMinute": 60,
+    "metaPerMinute": 30,
+    "streamPerMinute": 40,
+    "megaPerMinute": 120,
+    "apiPerMinute": 10,
+    "pagePerMinute": 120,
+    "globalPerMinute": 600,
+    "maxConcurrentJobs": 6,
+    "jobWaitMs": 1500,
+    "maxConcurrentStreamsGlobal": 8,
+    "maxConcurrentStreamsPerIp": 3,
+    "maxConnections": 200,
+    "dailyBandwidthGb": 60,
+    "perIpDailyBandwidthGb": 20,
+    "maxSearchLength": 64,
+    "minSearchLength": 2,
+    "maxSkip": 1000
   }
 }

@@ -115,7 +115,7 @@ class MegaService {
     })
   }
 
-  async proxy(req, res, token) {
+  async proxy(req, res, token, { onBytes } = {}) {
     const payload = this.verifyToken(token)
     if (!payload) {
       res.writeHead(410, {
@@ -220,6 +220,7 @@ class MegaService {
     try {
       for await (const chunk of stream) {
         if (res.destroyed || res.writableEnded) break
+        if (typeof onBytes === 'function') onBytes(chunk.length)
         if (!res.write(chunk)) {
           const open = await waitForDrain(res)
           if (!open) break
