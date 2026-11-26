@@ -1,0 +1,17 @@
+node_modules
+.data
+config.json
+.env
+.git
+.gitignore
+npm-debug.log*
+*.log
+test
+scripts
+README.md
+install.bat
+start.bat
+install.sh
+start.sh
+.DS_Store
+Thumbs.db

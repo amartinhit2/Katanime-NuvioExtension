@@ -1,0 +1,32 @@
+services:
+  katanime-mega:
+    build: .
+    image: katanime-mega:latest
+    container_name: katanime-mega
+    restart: unless-stopped
+    init: true
+    ports:
+      # Si solo quieres acceso por Tailscale, puedes cerrar la LAN asi:
+      #   "127.0.0.1:7000:7000"  y usar Tailscale Serve para HTTPS.
+      - "7000:7000"
+    environment:
+      - TZ=${TZ:-Europe/Madrid}
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - PORT=7000
+      - HOST=0.0.0.0
+    volumes:
+      # Persiste el secreto que firma los enlaces de /mega entre reinicios.
+      - katanime-data:/app/.data
+      # Configuracion opcional. Crea antes ./config.json en el host y
+      # descomenta estas lineas si quieres usar el archivo completo:
+      # - ./config.json:/app/config.json:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  katanime-data:

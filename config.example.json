@@ -1,0 +1,26 @@
+{
+  "port": 7000,
+  "host": "0.0.0.0",
+  "publicUrl": "",
+  "secret": "",
+  "language": "es-ES,es;q=0.9",
+  "maxStreams": 3,
+  "maxCandidates": 5,
+  "maxSearchQueries": 5,
+  "maxSlugProbes": 5,
+  "maxEpisodePages": 60,
+  "tokenTtlHours": 12,
+  "enrichAliases": true,
+  "includeWebFallback": true,
+  "verifyMegaFiles": true,
+  "requestTimeoutMs": 15000,
+  "tmdbApiKey": "",
+  "katanime": {
+    "baseUrl": "https://katanime.net",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },
+  "mega": {
+    "maxConnections": 1,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  }
+}
