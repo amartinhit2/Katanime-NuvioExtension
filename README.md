@@ -270,15 +270,15 @@ secreto se genera en el volumen). Copia solo lo necesario.
 La opcion mas sencilla es usar tu home, sin `sudo`:
 
 ```bash
-ssh aladmin@mini-pc "mkdir -p ~/nuvioExtension"
-scp -r src package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example config.example.json README.md aladmin@mini-pc:~/nuvioExtension/
+ssh admin@mini-pc "mkdir -p ~/nuvioExtension"
+scp -r src package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example config.example.json README.md admin@mini-pc:~/nuvioExtension/
 ```
 
 Si quieres usar `/opt`, primero crea la carpeta con permisos para tu usuario:
 
 ```bash
-ssh -t aladmin@mini-pc "sudo mkdir -p /opt/nuvioExtension && sudo chown aladmin:aladmin /opt/nuvioExtension"
-scp -r src package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example config.example.json README.md aladmin@mini-pc:/opt/nuvioExtension/
+ssh -t admin@mini-pc "sudo mkdir -p /opt/nuvioExtension && sudo chown admin:admin /opt/nuvioExtension"
+scp -r src package.json package-lock.json Dockerfile docker-compose.yml .dockerignore .env.example config.example.json README.md admin@mini-pc:/opt/nuvioExtension/
 ```
 
 El error `scp: stat remote: No such file or directory` suele aparecer cuando el
@@ -290,7 +290,7 @@ en el servidor:
 
 ```bat
 tar --exclude=node_modules --exclude=.data -czf nuvioExtension.tar.gz nuvioExtension
-scp nuvioExtension.tar.gz aladmin@mini-pc:~/
+scp nuvioExtension.tar.gz admin@mini-pc:~/
 ssh aladmin@mini-pc "tar -xzf ~/nuvioExtension.tar.gz"
 ```
 
