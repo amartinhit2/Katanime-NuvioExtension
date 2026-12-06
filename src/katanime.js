@@ -8,6 +8,7 @@ const {
   normalizeTitle,
   stripTags
 } = require('./util')
+const { detectHost } = require('./extractors')
 
 const PLAYER_PASSPHRASE = 'hanabi'
 
@@ -27,6 +28,47 @@ function normalizeMegaUrl(value) {
   const modern = /https?:\/\/(?:www\.)?mega\.nz\/(?:embed|file)\/([A-Za-z0-9_-]+)(?:#([A-Za-z0-9_-]+))?/i.exec(text)
   if (!modern) return null
   return `https://mega.nz/file/${modern[1]}${modern[2] ? `#${modern[2]}` : ''}`
+}
+
+function normalizePlayerUrl(value) {
+  if (!value) return null
+  const text = decodeEntities(String(value)).replace(/\\\//g, '/').trim()
+  if (!text) return null
+  if (text.startsWith('//')) return `https:${text}`
+  if (!/^https?:\/\//i.test(text)) return null
+  try {
+    const url = new URL(text)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    return url.toString()
+  } catch {
+    return null
+  }
+}
+
+function findPlayerUrl(html, referer) {
+  const text = decodeEntities(String(html || '')).replace(/\\\//g, '/')
+  const base = referer && /^https?:\/\//i.test(referer) ? referer : 'https://katanime.net/'
+
+  const candidates = []
+  for (const match of text.matchAll(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+    candidates.push(match[1])
+  }
+  for (const match of text.matchAll(/https?:\/\/[^"'\s<>\\]+/gi)) {
+    candidates.push(match[0])
+  }
+
+  for (const raw of candidates) {
+    let url
+    try {
+      url = new URL(decodeEntities(raw).replace(/\\\//g, '/'), base).toString()
+    } catch {
+      continue
+    }
+    const host = detectHost(url)
+    if (host !== 'external') return url
+  }
+
+  return null
 }
 
 function decryptPlayer(payload) {
@@ -420,11 +462,11 @@ class KatanimeClient {
     })
   }
 
-  async resolvePlayerLink(encrypted, referer) {
-    const direct = normalizeMegaUrl(encrypted)
-    if (direct) return direct
+  async resolvePlayerLink(encrypted, referer, name) {
+    const direct = normalizePlayerUrl(encrypted)
+    if (direct) return { url: direct, host: detectHost(direct, name) }
 
-    return this.cache.wrap(`katanime:player:${hash(encrypted)}`, 6 * 60 * 60 * 1000, async () => {
+    return this.cache.wrap(`katanime:player:${hash(`${encrypted}:${name || ''}`)}`, 6 * 60 * 60 * 1000, async () => {
       const url = `${this.baseUrl}/reproductor?url=${encodeURIComponent(encrypted)}`
       const { response, text } = await this.http.text(url, { referer })
       if (!response.ok) throw new Error(`Reproductor respondio ${response.status}`)
@@ -435,14 +477,14 @@ class KatanimeClient {
         const candidate = typeof decrypted === 'string'
           ? decrypted
           : decrypted?.url || decrypted?.link || decrypted?.file || decrypted?.source || ''
-        const megaUrl = normalizeMegaUrl(candidate)
-        if (megaUrl) return megaUrl
+        const playerUrl = normalizePlayerUrl(candidate)
+        if (playerUrl) return { url: playerUrl, host: detectHost(playerUrl, name) }
       }
 
-      const inline = normalizeMegaUrl(decodeEntities(text).replace(/\\\//g, '/'))
-      if (inline) return inline
+      const inline = findPlayerUrl(text, referer)
+      if (inline) return { url: inline, host: detectHost(inline, name) }
 
-      throw new Error('El reproductor no devolvio un enlace de Mega')
+      throw new Error('El reproductor no devolvio un enlace compatible')
     })
   }
 }
@@ -451,7 +493,9 @@ module.exports = {
   KatanimeClient,
   decryptPlayer,
   extractPlayerPayload,
+  findPlayerUrl,
   normalizeMegaUrl,
+  normalizePlayerUrl,
   parseAnimePage,
   parseCardsHtml,
   parseEpisodePage,

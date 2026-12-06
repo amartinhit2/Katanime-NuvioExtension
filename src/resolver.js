@@ -6,6 +6,7 @@ const {
   mapLimit,
   normalizeTitle,
   ordinal,
+  sleep,
   slugVariants,
   slugify
 } = require('./util')
@@ -186,13 +187,15 @@ function attachPartOffsets(candidates) {
 }
 
 class StreamResolver {
-  constructor({ config, cache, logger, meta, katanime, mega }) {
+  constructor({ config, cache, logger, meta, katanime, mega, extractors, proxy }) {
     this.config = config
     this.cache = cache
     this.logger = logger
     this.meta = meta
     this.katanime = katanime
     this.mega = mega
+    this.extractors = extractors || null
+    this.proxy = proxy || null
   }
 
   async buildCandidates(meta) {
@@ -248,21 +251,47 @@ class StreamResolver {
     return page || null
   }
 
-  streamTitle(candidate, numero, meta, fileInfo) {
+  streamTitle(candidate, numero, meta, fileInfo, label = 'Mega') {
     const qualityMatch = /(?:^|[^0-9])(2160p|1080p|720p|480p|360p)/i.exec(fileInfo?.name || '')
     const quality = qualityMatch ? qualityMatch[1].toUpperCase() : ''
-    const firstLine = ['Katanime Mega', quality].filter(Boolean).join(' · ')
+    const firstLine = [`Katanime ${label}`, quality].filter(Boolean).join(' · ')
     const mapped = meta.type === 'movie'
       ? 'Película'
       : numero === Number(meta.episode)
         ? `Cap ${numero}`
         : `Cap ${numero} (S${meta.season}E${meta.episode})`
     const secondLine = `${candidate.title} · ${mapped}`
-    const thirdLine = fileInfo
-      ? `${fileInfo.name} · ${formatBytes(fileInfo.size)}`
-      : 'Enlace Mega'
+    const detail = fileInfo
+      ? [fileInfo.name, fileInfo.size ? formatBytes(fileInfo.size) : ''].filter(Boolean).join(' · ')
+      : ''
+    const thirdLine = detail || `Enlace ${label}`
 
     return [firstLine, secondLine, thirdLine].join('\n')
+  }
+
+  async buildMegaStream({ candidate, numero, meta, baseUrl, url }) {
+    let fileInfo = null
+    if (this.config.verifyMegaFiles) {
+      try {
+        fileInfo = await this.mega.getFileInfo(url)
+      } catch (error) {
+        if (/ENOENT|not found|no existe|does not exist/i.test(String(error.message || error.code))) {
+          this.logger.debug(`[resolver] archivo Mega no disponible: ${error.message}`)
+          return null
+        }
+        this.logger.warn(`[resolver] no se pudo verificar el archivo Mega: ${error.message}`)
+      }
+    }
+
+    const token = this.mega.createToken(url, fileInfo?.name || `${candidate.slug}-${numero}.mp4`)
+    return {
+      name: 'Katanime Mega',
+      title: this.streamTitle(candidate, numero, meta, fileInfo, 'Mega'),
+      url: `${baseUrl}/mega/${token}`,
+      behaviorHints: {
+        bingeGroup: 'katanime-mega'
+      }
+    }
   }
 
   async buildEpisodeStreams({ candidate, numero, meta, baseUrl, seenMega, externalFallback }) {
@@ -270,50 +299,83 @@ class StreamResolver {
     if (!episode) return []
     if (externalFallback && !externalFallback.url) externalFallback.url = episode.url
 
-    const players = episode.players.filter((player) => /mega/i.test(player.name))
+    const players = [...episode.players]
     for (const url of episode.directMega) players.push({ name: 'Mega', encrypted: url })
     if (!players.length) return []
 
-    const streams = []
+    const seen = seenMega || new Set()
+    const limit = Math.max(1, Number(this.config.maxStreams) || 1)
+    const selected = players.slice(0, limit + 2)
 
-    for (const player of players) {
-      if (streams.length >= this.config.maxStreams) break
-      let megaUrl
+    const collected = []
+    const work = mapLimit(selected, 4, async (player, index) => {
+      let resolved
       try {
-        megaUrl = await this.katanime.resolvePlayerLink(player.encrypted, episode.url)
+        resolved = await this.katanime.resolvePlayerLink(player.encrypted, episode.url, player.name)
       } catch (error) {
-        this.logger.debug(`[resolver] Mega no resuelto para ${candidate.slug} ${numero}: ${error.message}`)
-        continue
+        this.logger.debug(`[resolver] ${player.name} no resuelto para ${candidate.slug} ${numero}: ${error.message}`)
+        return null
       }
 
-      if (!megaUrl || seenMega.has(megaUrl)) continue
-      seenMega.add(megaUrl)
+      if (!resolved || !resolved.url || seen.has(resolved.url)) return null
+      seen.add(resolved.url)
 
-      let fileInfo = null
-      if (this.config.verifyMegaFiles) {
-        try {
-          fileInfo = await this.mega.getFileInfo(megaUrl)
-        } catch (error) {
-          if (/ENOENT|not found|no existe|does not exist/i.test(String(error.message || error.code))) {
-            this.logger.debug(`[resolver] archivo Mega no disponible: ${error.message}`)
-            continue
+      if (resolved.host === 'mega') {
+        const stream = await this.buildMegaStream({ candidate, numero, meta, baseUrl, url: resolved.url })
+        if (stream) collected.push({ index, stream })
+        return stream
+      }
+
+      if (!this.extractors || !this.proxy) return null
+
+      try {
+        const extracted = await this.extractors.extract({
+          host: resolved.host,
+          url: resolved.url,
+          referer: episode.url
+        })
+        if (!extracted || !extracted.url || seen.has(extracted.url)) return null
+        seen.add(extracted.url)
+
+        const label = extracted.label || 'Enlace'
+        const token = this.proxy.createToken({
+          url: extracted.url,
+          headers: extracted.headers,
+          name: extracted.name,
+          type: extracted.type
+        })
+
+        const stream = {
+          name: `Katanime ${label}`,
+          title: this.streamTitle(candidate, numero, meta, { name: extracted.name }, label),
+          url: `${baseUrl}/proxy/${token}`,
+          behaviorHints: {
+            bingeGroup: `katanime-${resolved.host}`
           }
-          this.logger.warn(`[resolver] no se pudo verificar el archivo Mega: ${error.message}`)
         }
+        collected.push({ index, stream })
+        return stream
+      } catch (error) {
+        this.logger.debug(`[resolver] ${player.name} no extraido para ${candidate.slug} ${numero}: ${error.message}`)
+        return null
       }
+    })
 
-      const token = this.mega.createToken(megaUrl, fileInfo?.name || `${candidate.slug}-${numero}.mp4`)
-      streams.push({
-        name: 'Katanime Mega',
-        title: this.streamTitle(candidate, numero, meta, fileInfo),
-        url: `${baseUrl}/mega/${token}`,
-        behaviorHints: {
-          bingeGroup: 'katanime-mega'
-        }
-      })
-      break
+    // No bloqueamos la respuesta esperando a hosts caidos: devolvemos lo que
+    // este listo dentro del plazo y dejamos que el resto termine en segundo plano.
+    const deadlineMs = Math.min(Math.max(Number(this.config.requestTimeoutMs) || 15000, 8000), 18000)
+    await Promise.race([work.catch(() => {}), sleep(deadlineMs)])
+
+    const ordered = collected.sort((left, right) => left.index - right.index)
+    const streams = []
+    const urls = new Set()
+    for (const item of ordered) {
+      const stream = item.stream
+      if (!stream || !stream.url || urls.has(stream.url)) continue
+      urls.add(stream.url)
+      streams.push(stream)
+      if (streams.length >= limit) break
     }
-
     return streams
   }
 

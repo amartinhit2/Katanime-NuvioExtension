@@ -13,6 +13,8 @@ const { createLogger } = require('./logger')
 const { buildManifest } = require('./manifest')
 const { MegaService } = require('./mega')
 const { MetaResolver } = require('./meta')
+const { ExtractorService } = require('./extractors')
+const { ProxyService } = require('./proxy')
 const { StreamResolver, buildSlugProbes, buildQueries, mergeCandidates } = require('./resolver')
 const {
   applyEpisodeCountScore,
@@ -32,14 +34,25 @@ function createServices(config, logger) {
     timeoutMs: config.requestTimeoutMs,
     logger
   })
+  // Los extractores no deben reintentar en cadena: un host caido alargaria
+  // demasiado la respuesta de /stream. Cada extractor tiene su propio timeout.
+  const extractorHttp = new HttpClient({
+    userAgent: config.katanime.userAgent,
+    language: config.language,
+    timeoutMs: Math.min(config.requestTimeoutMs, 12000),
+    retries: 0,
+    logger
+  })
   const katanime = new KatanimeClient({ config, http: httpClient, cache, logger })
   const meta = new MetaResolver({ config, cache, logger })
   const mega = new MegaService({ config, cache, logger })
   const catalog = new KatanimeCatalog({ config, http: httpClient, cache, logger, katanime })
-  const resolver = new StreamResolver({ config, cache, logger, meta, katanime, mega })
+  const extractors = new ExtractorService({ config, http: extractorHttp, cache, logger })
+  const proxy = new ProxyService({ config, cache, logger })
+  const resolver = new StreamResolver({ config, cache, logger, meta, katanime, mega, extractors, proxy })
   const guard = new Guard({ config, logger })
 
-  return { cache, http: httpClient, katanime, meta, mega, catalog, resolver, guard }
+  return { cache, http: httpClient, katanime, meta, mega, catalog, extractors, proxy, resolver, guard }
 }
 
 function corsHeaders() {
@@ -244,6 +257,7 @@ function createServer({ config, logger, services }) {
         'Disallow: /meta/',
         'Disallow: /stream/',
         'Disallow: /mega/',
+        'Disallow: /proxy/',
         'Disallow: /api/',
         ''
       ].join('\n')
@@ -363,6 +377,39 @@ function createServer({ config, logger, services }) {
       } finally {
         lease.release()
       }
+      return
+    }
+
+    if (pathname.startsWith('/proxy/')) {
+      const token = pathname.slice('/proxy/'.length).replace(/\/+$/g, '')
+      if (!token) {
+        sendText(res, 400, 'Falta el token')
+        return
+      }
+
+      const gate = guard.check('proxy', ip)
+      if (!gate.allowed) {
+        sendTooManyRequests(res, 'Demasiadas peticiones al reproductor. Espera unos segundos.', gate.retryAfterSeconds)
+        return
+      }
+
+      // El proxy sirve listas HLS y segmentos: no reservamos una conexion de
+      // streaming por peticion para no romper la reproduccion por partes.
+      const budget = guard.canProxy(ip)
+      if (!budget.ok) {
+        sendTooManyRequests(
+          res,
+          budget.scope === 'ip'
+            ? 'Has alcanzado el limite diario de trafico para tu conexion. Vuelve manana o cambia de red.'
+            : 'El servidor ha alcanzado su limite diario de trafico. Vuelve manana.',
+          3600
+        )
+        return
+      }
+
+      await appServices.proxy.proxy(req, res, token, {
+        onBytes: (amount) => guard.addBytes(ip, amount)
+      })
       return
     }
 

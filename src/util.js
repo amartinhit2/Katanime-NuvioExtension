@@ -348,6 +348,24 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function withTimeout(promise, ms, message = 'Operacion agotada por tiempo') {
+  const delay = Number(ms)
+  if (!Number.isFinite(delay) || delay <= 0) return Promise.resolve(promise)
+
+  let timer = null
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(message)
+      error.code = 'ETIMEDOUT'
+      reject(error)
+    }, delay)
+  })
+
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
 async function mapLimit(items, limit, worker) {
   const list = Array.from(items)
   const results = new Array(list.length)
@@ -393,5 +411,6 @@ module.exports = {
   stripTags,
   titleSimilarity,
   toInt,
-  verifyToken
+  verifyToken,
+  withTimeout
 }

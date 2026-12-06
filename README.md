@@ -1,12 +1,14 @@
 # Katanime Mega
 
 Addon para **Nuvio** y **Stremio** que busca los episodios de anime publicados en
-[Katanime](https://katanime.net/) y los expone como fuentes seleccionables cuando
-el archivo esta alojado en **Mega**.
+[Katanime](https://katanime.net/) y los expone como fuentes seleccionables desde
+**Mega**, **VOE**, **FileMoon**, **Mp4Upload**, **Streamtape**, **LuluStream**,
+**Hexupload**, **Doodstream** y **Mediafire**.
 
 El addon no aloja contenido. Solo lee la pagina publica, desencripta el enlace del
-reproductor y sirve el archivo de Mega a traves de tu propio servidor con soporte
-de `Range` para pausar, buscar y reanudar.
+reproductor y sirve el video a traves de tu propio servidor con soporte de `Range`
+para pausar, buscar y reanudar. Los enlaces HLS se reescriben para pasar tambien
+por el proxy.
 
 ---
 
@@ -17,13 +19,16 @@ de `Range` para pausar, buscar y reanudar.
   Descubrir y en la busqueda de Nuvio/Stremio.
 - Cada ficha muestra sinopsis, portada, fondo y la lista de episodios con miniatura.
 - Aparece como una fuente mas en la lista de reproductores del episodio o pelicula.
+- Fuentes soportadas: **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
+  **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream** y **Mediafire**.
 - Soporta IDs de **Cinemeta/IMDb** (`tt...`), **Kitsu**, **MyAnimeList**, **AniList**
   y **TMDB**.
 - Resuelve temporadas por nombre, por numero absoluto y por partes/cours.
 - Traduce titulos ingleses a romaji con AniList, Kitsu o Jikan para encontrar
   entradas de Katanime como `Shingeki no Kyojin` a partir de `Attack on Titan`.
-- Proxy propio para Mega con `HTTP Range`, CORS y `Content-Type` correcto.
-- Cache en memoria de busquedas, metadatos, episodios y atributos de Mega.
+- Proxy propio multi-host con `HTTP Range`, CORS, `Content-Type` correcto,
+  reescritura de listas HLS y proteccion SSRF.
+- Cache en memoria de busquedas, metadatos, episodios y enlaces extraidos.
 - Pagina de inicio publica en español con estado del servicio, instrucciones de
   instalacion, limites de uso, aviso legal y boton de copiar la URL.
 - Proteccion contra abuso: limites por IP y globales, concurrencia acotada,
@@ -39,7 +44,7 @@ de `Range` para pausar, buscar y reanudar.
 
 - **Node.js 20 o superior** (probado con Node 22).
 - `npm` incluido con Node.
-- Conexion a Internet para Katanime, AniList/Kitsu y Mega.
+- Conexion a Internet para Katanime, AniList/Kitsu, Mega y los hosts de video.
 - El dispositivo donde uses Nuvio debe poder abrir la URL del addon.
 - Docker y Docker Compose son opcionales; solo hacen falta si vas a desplegarlo
   en un servidor Linux.
@@ -104,14 +109,16 @@ se sube al repositorio (esta en `.gitignore`).
 | `contactEmail` | vacio | Contacto para retiradas de contenido en la pagina publica. |
 | `secret` | vacio | Clave para firmar los enlaces del proxy. Si esta vacio se genera en `.data/secret`. |
 | `language` | `es-ES,es;q=0.9` | Cabecera `Accept-Language` para las peticiones a Katanime. |
-| `maxStreams` | `3` | Maximo de fuentes devueltas por episodio. |
+| `maxStreams` | `8` | Maximo de fuentes devueltas por episodio. |
 | `maxCandidates` | `5` | Maximo de coincidencias de Katanime que se evaluan. |
 | `maxSearchQueries` | `5` | Maximo de busquedas por titulo. |
 | `maxSlugProbes` | `5` | Maximo de slugs que se prueban directamente. |
 | `maxEpisodePages` | `60` | Maximo de paginas de episodios (25 por pagina) al generar una ficha. |
 | `tokenTtlHours` | `12` | Horas de validez de los enlaces `/mega/...`. |
+| `proxyTokenTtlHours` | `12` | Horas de validez de los enlaces `/proxy/...`. |
+| `proxyDnsCacheMs` | `300000` | Milisegundos de cache DNS usada por el guard SSRF del proxy. |
 | `enrichAliases` | `true` | Completa titulos alternativos con AniList/Kitsu/Jikan. |
-| `includeWebFallback` | `true` | Si no hay Mega, devuelve un enlace web a Katanime. |
+| `includeWebFallback` | `true` | Si no hay fuentes, devuelve un enlace web a Katanime. |
 | `verifyMegaFiles` | `true` | Comprueba nombre y tamano del archivo en Mega antes de devolverlo. |
 | `requestTimeoutMs` | `15000` | Timeout de las peticiones HTTP salientes. |
 | `tmdbApiKey` | vacio | API key o token Bearer de TMDB para IDs `tmdb:...`. |
@@ -129,13 +136,14 @@ todos (no recomendado en modo publico).
 | `metaPerMinute` | `30` | Fichas por IP y minuto. |
 | `streamPerMinute` | `40` | Fuentes por IP y minuto. |
 | `megaPerMinute` | `120` | Peticiones al proxy `/mega` por IP y minuto. |
+| `proxyPerMinute` | `1200` | Peticiones al proxy `/proxy` por IP y minuto (listas y segmentos HLS). |
 | `apiPerMinute` | `10` | Peticiones a `/api/*` (solo admin). |
 | `pagePerMinute` | `120` | Pagina, manifest y health por IP y minuto. |
 | `globalPerMinute` | `600` | Techo global de peticiones por minuto. |
 | `maxConcurrentJobs` | `6` | Scraping/resolucion simultanea en toda la instancia. |
 | `maxConcurrentStreamsGlobal` | `8` | Reproducciones simultaneas totales. |
 | `maxConcurrentStreamsPerIp` | `3` | Reproducciones simultaneas por IP. |
-| `dailyBandwidthGb` | `60` | Trafico diario total antes de cortar `/mega` (`0` = sin limite). |
+| `dailyBandwidthGb` | `60` | Trafico diario total antes de cortar `/mega` y `/proxy` (`0` = sin limite). |
 | `perIpDailyBandwidthGb` | `20` | Trafico diario por IP (`0` = sin limite). |
 | `maxSearchLength` | `64` | Longitud maxima del parametro `search`. |
 | `maxSkip` | `1000` | Tope de paginacion del catalogo. |
@@ -184,7 +192,8 @@ PUBLIC_URL="https://mi-addon.example.com" npm start
 6. Al buscar un anime, Nuvio consultara el catalogo y mostrara una seccion de
    **Katanime** con los resultados.
 7. Abre una ficha para ver la sinopsis y los episodios con su miniatura. Al
-   reproducir, elige **Katanime Mega** en la lista de reproductores.
+   reproducir, elige una fuente **Katanime Mega**, **Katanime VOE**,
+   **Katanime FileMoon**, etc. en la lista de reproductores.
 8. Para animes que ya tengas en la biblioteca de Nuvio (Cinemeta, MAL, etc.),
    el addon sigue funcionando como fuente sin pasar por el catalogo.
 
@@ -513,16 +522,17 @@ Si usas Caddy, Nginx o similar, apunta el proxy a `http://127.0.0.1:7000` y defi
 | `GET /stream/series/:id.json` | Fuentes de una serie. Formato: `tt123:2:1`, `kitsu:123:2:1`, `mal:21:1:1`, `anilist:16498:1:1`, `katanime:<slug>:1:1`. | Si |
 | `GET /stream/movie/:id.json` | Fuentes de una pelicula. Formato: `tt5311514`, `mal:32281`, `katanime:<slug>`. | Si |
 | `GET /mega/:token` | Proxy del archivo de Mega con soporte `Range`, `HEAD` y CORS. Devuelve `429` con `Retry-After` al superar un limite. | Si |
+| `GET /proxy/:token` | Proxy generico para VOE, FileMoon, Mp4Upload, Streamtape, LuluStream, Hexupload, Doodstream y Mediafire. Soporta `Range`, `HEAD`, CORS y reescritura de listas HLS (claves, mapas, variantes y segmentos). | Si |
 | `GET /health` | Estado minimo (sin IPs ni rutas internas). `?token=ADMIN_TOKEN` anade memoria, bloqueos, IP detectada y configuracion. | Si (basico) |
-| `GET /robots.txt` | Evita que los bots indexen catalogo, meta, stream, mega y api. | Si |
+| `GET /robots.txt` | Evita que los bots indexen catalogo, meta, stream, mega, proxy y api. | Si |
 | `GET /logo.svg` | Logo del addon. | Si |
 | `GET /api/resolve?type=series&id=tt123:2:1&debug=1` | Resolucion con informacion de diagnostico. Devuelve `404` sin token en modo publico. | Solo admin |
 | `GET /api/test?title=Attack%20on%20Titan&season=2&episode=1` | Prueba de busqueda por titulo. Devuelve `404` sin token en modo publico. | Solo admin |
 
 En modo publico, `catalog`, `meta` y `stream` devuelven `200` con resultado
 vacio y cabeceras `X-RateLimit-*` cuando se supera un limite: asi Nuvio no
-interpreta el addon como roto. `/mega` devuelve `429` porque el reproductor
-puede esperar y reintentar.
+interpreta el addon como roto. `/mega` y `/proxy` devuelven `429` porque el
+reproductor puede esperar y reintentar.
 
 Ejemplos:
 
@@ -545,7 +555,7 @@ PC o tu cuota de Mega:
 
 | Riesgo | Proteccion |
 | --- | --- |
-| Descargas por el proxy que agotan la cuota de Mega | Cuota diaria global y por IP (`dailyBandwidthGb`, `perIpDailyBandwidthGb`), persistida en `.data/usage.json`. Ademas, maximo de reproducciones simultaneas. |
+| Descargas por el proxy que agotan la cuota de Mega o el ancho de banda | Cuota diaria global y por IP (`dailyBandwidthGb`, `perIpDailyBandwidthGb`), persistida en `.data/usage.json`. Ademas, maximo de reproducciones simultaneas. |
 | Inundacion de peticiones (DoS) | Limites por minuto y un techo global, concurrencia acotada, timeouts de servidor y `maxConnections`. |
 | Scraping masivo del catalogo | Limites de catalogo/meta/stream por IP, tope de longitud de busqueda y de paginacion, y `robots.txt`. |
 | Exposicion de informacion interna | `publicMode` oculta IPs de LAN y desactiva enlaces de depuracion; `/api/*` y el `/health` detallado requieren `ADMIN_TOKEN`. |
@@ -561,8 +571,8 @@ Puntos importantes:
 - **La cuota se resetea al cambiar de dia** en la zona horaria del contenedor
   (`TZ=Europe/Madrid`). Con `0` en los GB se desactiva ese limite.
 - **Stremio/Nuvio toleran mal los HTTP errors**: por eso los limites en
-  catalogo/meta/stream devuelven resultados vacios con `200`. El proxy `/mega`
-  devuelve `429` con `Retry-After`.
+  catalogo/meta/stream devuelven resultados vacios con `200`. Los proxies `/mega`
+  y `/proxy` devuelven `429` con `Retry-After`.
 - El estado publico de `/health` muestra solo version, uptime, reproducciones
   activas, trafico del dia y si los limites estan activos.
 
@@ -588,12 +598,16 @@ curl -I https://TU-URL.ts.net/robots.txt
 5. **Episodios**: obtiene el total y la lista desde `POST /anime/<slug>/eps` y
    calcula el numero de episodio segun la temporada, los offsets absolutos y las
    partes/cours.
-6. **Reproductor**: abre `/capitulo/<slug>-<numero>/`, lee los reproductores y
-   desencripta el enlace de Mega con AES-256-CBC.
-7. **Mega**: `megajs` obtiene nombre y tamano del archivo. El addon firma un token
-   y sirve el contenido por `/mega/<token>` con `Range`.
-8. **Cache**: catalogos 15 min, busquedas 6 h, episodios 2 h, metadatos 24 h,
-   atributos de Mega 2 h.
+6. **Reproductor**: abre `/capitulo/<slug>-<numero>/`, lee todos los reproductores
+   y desencripta sus enlaces con AES-256-CBC.
+7. **Extractores**: resuelve Mega, VOE, FileMoon, Mp4Upload, Streamtape,
+   LuluStream, Hexupload, Doodstream y Mediafire en paralelo con un limite de
+   tiempo. Cada host tiene su propio extractor (por ejemplo, FileMoon incluye
+   challenge, attest, captcha, proof of work y descifrado AES-GCM).
+8. **Proxy**: firma un token por enlace y sirve el contenido por `/mega/<token>` o
+   `/proxy/<token>` con `Range`, `HEAD`, CORS y proteccion SSRF.
+9. **Cache**: catalogos 15 min, busquedas 6 h, episodios 2 h, metadatos 24 h,
+   atributos de Mega 2 h y enlaces extraidos 10 min.
 
 La primera peticion de un titulo tarda normalmente entre 1 y 3 segundos. Las
 siguientes suelen ser casi instantaneas gracias a la cache.
@@ -604,16 +618,18 @@ siguientes suelen ser casi instantaneas gracias a la cache.
 
 ```bash
 npm test            # pruebas unitarias (sin red)
-npm run test:live   # pruebas reales de fuentes contra Katanime, AniList y Mega
+npm run test:live   # pruebas reales de fuentes contra Katanime, AniList y hosts de video
 npm run test:catalog # catalogo, fichas con previews y streams directos
 ```
 
 `npm run test:live` resuelve Naruto, Jujutsu Kaisen, One Piece, Attack on Titan y
-la pelicula *Your Name*. Necesita conexion y puede fallar si Mega limita la IP o si
-Katanime cambia su HTML.
+la pelicula *Your Name*. Necesita conexion y puede fallar si Mega limita la IP, si
+alguna fuente externa esta caida o si Katanime cambia su HTML.
 
-Las pruebas unitarias incluyen el parser del catalogo, las fichas con previews y
-los IDs `katanime:` (`test/catalog.test.js`).
+Las pruebas unitarias incluyen el parser del catalogo, las fichas con previews,
+los IDs `katanime:` (`test/catalog.test.js`), los extractores multi-host
+(`test/extractors.test.js`) y el proxy con guard SSRF y reescritura HLS
+(`test/proxy.test.js`).
 
 ---
 
@@ -665,16 +681,21 @@ es el ultimo respaldo.
 
 ## Limitaciones
 
-- Solo devuelve las fuentes que Katanime publica, normalmente Mega. No busca en
-  otros sitios.
+- Solo devuelve las fuentes que Katanime publica en Mega, VOE, FileMoon,
+  Mp4Upload, Streamtape, LuluStream, Hexupload, Doodstream y Mediafire. No busca
+  en otros sitios.
 - El catalogo depende del HTML de Katanime. Si cambian las tarjetas o el endpoint
   `/eps`, habra que actualizar `src/katanime.js` y `src/catalog.js`.
 - Los episodios se muestran como Temporada 1 porque Katanime separa cada temporada
   en una ficha distinta.
 - No extrae subtitulos externos; solo los que vengan dentro del archivo.
-- La estructura de Katanime y Mega puede cambiar y romper el scraping.
-- Los enlaces `/mega/...` caducan segun `tokenTtlHours`.
-- El rendimiento depende del ancho de banda de Mega y de tu servidor.
+- La estructura de Katanime, Mega y los demas hosts puede cambiar y romper el
+  scraping o los extractores.
+- Los enlaces `/mega/...` y `/proxy/...` caducan segun `tokenTtlHours` y
+  `proxyTokenTtlHours`.
+- El rendimiento depende del ancho de banda de cada host y de tu servidor.
+- Algunos hosts pueden estar caidos o bloquear la IP del servidor; en ese caso el
+  addon simplemente omite esa fuente.
 - En una instancia publica los limites pueden devolver resultados vacios
   temporalmente; ajusta `limits` segun el numero de usuarios reales.
 

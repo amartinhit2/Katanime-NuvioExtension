@@ -18,12 +18,14 @@ const DEFAULTS = {
   contactEmail: '',
   secret: '',
   language: 'es-ES,es;q=0.9',
-  maxStreams: 3,
+  maxStreams: 8,
   maxCandidates: 5,
   maxSearchQueries: 5,
   maxSlugProbes: 5,
   maxEpisodePages: 60,
   tokenTtlHours: 12,
+  proxyTokenTtlHours: 12,
+  proxyDnsCacheMs: 300000,
   enrichAliases: true,
   includeWebFallback: true,
   verifyMegaFiles: true,
@@ -44,6 +46,7 @@ const DEFAULTS = {
     metaPerMinute: 30,
     streamPerMinute: 40,
     megaPerMinute: 120,
+    proxyPerMinute: 1200,
     apiPerMinute: 10,
     pagePerMinute: 120,
     globalPerMinute: 600,
@@ -139,12 +142,14 @@ function loadConfig(overrides = {}) {
     Object.prototype.hasOwnProperty.call(overrides, 'publicMode')
 
   config.port = clampNumber(config.port, 1, 65535, 7000)
-  config.maxStreams = clampNumber(config.maxStreams, 1, 10, 3)
+  config.maxStreams = clampNumber(config.maxStreams, 1, 12, 8)
   config.maxCandidates = clampNumber(config.maxCandidates, 1, 10, 5)
   config.maxSearchQueries = clampNumber(config.maxSearchQueries, 1, 12, 5)
   config.maxSlugProbes = clampNumber(config.maxSlugProbes, 0, 12, 5)
   config.maxEpisodePages = clampNumber(config.maxEpisodePages, 1, 100, 60)
   config.tokenTtlHours = clampNumber(config.tokenTtlHours, 1, 168, 12)
+  config.proxyTokenTtlHours = clampNumber(config.proxyTokenTtlHours, 1, 168, 12)
+  config.proxyDnsCacheMs = clampNumber(config.proxyDnsCacheMs, 0, 3600000, 300000)
   config.requestTimeoutMs = clampNumber(config.requestTimeoutMs, 3000, 60000, 15000)
 
   config.limits.enabled = config.limits.enabled !== false
@@ -153,6 +158,7 @@ function loadConfig(overrides = {}) {
   config.limits.metaPerMinute = clampNumber(config.limits.metaPerMinute, 1, 6000, 30)
   config.limits.streamPerMinute = clampNumber(config.limits.streamPerMinute, 1, 6000, 40)
   config.limits.megaPerMinute = clampNumber(config.limits.megaPerMinute, 1, 6000, 120)
+  config.limits.proxyPerMinute = clampNumber(config.limits.proxyPerMinute, 1, 12000, 1200)
   config.limits.apiPerMinute = clampNumber(config.limits.apiPerMinute, 1, 6000, 10)
   config.limits.pagePerMinute = clampNumber(config.limits.pagePerMinute, 1, 6000, 120)
   config.limits.globalPerMinute = clampNumber(config.limits.globalPerMinute, 10, 60000, 600)

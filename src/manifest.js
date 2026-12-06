@@ -10,7 +10,7 @@ function buildManifest(baseUrl, packageJson) {
     id: 'community.nuvio.katanime-mega',
     version: packageJson.version || '1.0.0',
     name: 'Katanime Mega',
-    description: 'Catalogo de anime de Katanime con episodios y previews, ademas de fuentes alojadas en Mega para Nuvio/Stremio.',
+    description: 'Catalogo de anime de Katanime con episodios y previews, ademas de fuentes multi-host (Mega, VOE, FileMoon, Mp4Upload y mas) para Nuvio/Stremio.',
     logo: `${baseUrl}/logo.svg`,
     resources: ['catalog', 'meta', 'stream'],
     types: ['series', 'movie'],

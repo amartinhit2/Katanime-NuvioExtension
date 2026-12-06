@@ -15,6 +15,7 @@ const DEFAULT_LIMITS = {
   metaPerMinute: 30,
   streamPerMinute: 40,
   megaPerMinute: 120,
+  proxyPerMinute: 1200,
   apiPerMinute: 10,
   pagePerMinute: 120,
   globalPerMinute: 600,
@@ -36,6 +37,7 @@ const RULES = {
   meta: (limits) => [limits.metaPerMinute, MINUTE],
   stream: (limits) => [limits.streamPerMinute, MINUTE],
   mega: (limits) => [limits.megaPerMinute, MINUTE],
+  proxy: (limits) => [limits.proxyPerMinute, MINUTE],
   api: (limits) => [limits.apiPerMinute, MINUTE],
   page: (limits) => [limits.pagePerMinute, MINUTE]
 }
@@ -419,6 +421,16 @@ class Guard {
   addBytes(ip, bytes) {
     if (!this.enabled) return
     this.budget.add(ip, bytes)
+  }
+
+  canProxy(ip) {
+    if (!this.enabled) return { ok: true }
+    const budget = this.budget.canStream(ip)
+    if (!budget.ok) {
+      this.blocked.bandwidth += 1
+      return { ok: false, reason: 'bandwidth', scope: budget.scope }
+    }
+    return { ok: true }
   }
 
   stats() {

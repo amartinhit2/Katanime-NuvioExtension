@@ -14,7 +14,8 @@ const {
   slugVariants,
   slugify,
   titleSimilarity,
-  verifyToken
+  verifyToken,
+  withTimeout
 } = require('../src/util')
 
 test('slugify genera slugs compatibles con Katanime', () => {
@@ -117,4 +118,15 @@ test('utilidades varias', () => {
   assert.equal(ordinal(4), '4th')
   assert.equal(ordinal(11), '11th')
   assert.equal(decodeEntities('Kimi no Na wa &quot;Your Name&quot; &#039;'), "Kimi no Na wa \"Your Name\" '")
+})
+
+test('withTimeout resuelve a tiempo y rechaza cuando se agota', async () => {
+  assert.equal(await withTimeout(Promise.resolve('ok'), 1000), 'ok')
+
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 20, 'demasiado lento'),
+    /demasiado lento/
+  )
+
+  assert.equal(await withTimeout(Promise.resolve('sin-limite'), 0), 'sin-limite')
 })
