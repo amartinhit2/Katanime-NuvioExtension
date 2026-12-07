@@ -1,9 +1,9 @@
 # Katanime Mega
 
 Addon para **Nuvio** y **Stremio** que busca los episodios de anime publicados en
-[Katanime](https://katanime.net/) y los expone como fuentes seleccionables desde
-**Mega**, **VOE**, **FileMoon**, **Mp4Upload**, **Streamtape**, **LuluStream**,
-**Hexupload**, **Doodstream** y **Mediafire**.
+[Katanime](https://katanime.net/) y [AnimeYT](https://animeyt.cc/) y los expone
+como fuentes seleccionables desde **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
+**Streamtape**, **LuluStream**, **Hexupload**, **Doodstream** y **Mediafire**.
 
 El addon no aloja contenido. Solo lee la pagina publica, desencripta el enlace del
 reproductor y sirve el video a traves de tu propio servidor con soporte de `Range`
@@ -21,6 +21,9 @@ por el proxy.
 - Aparece como una fuente mas en la lista de reproductores del episodio o pelicula.
 - Fuentes soportadas: **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
   **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream**, **Mediafire** y **AnimeYT**.
+- Integra **AnimeYT** como proveedor adicional: busca la serie o pelicula, localiza
+  el episodio y agrega sus reproductores (Mega, MP4/HLS directos y hosts conocidos)
+  a la misma lista de fuentes de Katanime.
 - Soporta IDs de **Cinemeta/IMDb** (`tt...`), **Kitsu**, **MyAnimeList**, **AniList**
   y **TMDB**.
 - Resuelve temporadas por nombre, por numero absoluto y por partes/cours.
@@ -119,10 +122,12 @@ se sube al repositorio (esta en `.gitignore`).
 | `proxyDnsCacheMs` | `300000` | Milisegundos de cache DNS usada por el guard SSRF del proxy. |
 | `enrichAliases` | `true` | Completa titulos alternativos con AniList/Kitsu/Jikan. |
 | `includeWebFallback` | `true` | Si no hay fuentes, devuelve un enlace web a Katanime. |
+| `includeAnimeYt` | `true` | Agrega las fuentes de AnimeYT a cada episodio o pelicula. |
 | `verifyMegaFiles` | `true` | Comprueba nombre y tamano del archivo en Mega antes de devolverlo. |
 | `requestTimeoutMs` | `15000` | Timeout de las peticiones HTTP salientes. |
 | `tmdbApiKey` | vacio | API key o token Bearer de TMDB para IDs `tmdb:...`. |
 | `katanime.baseUrl` | `https://katanime.net` | URL base del sitio. |
+| `animeyt.baseUrl` | `https://animeyt.cc` | URL base de AnimeYT. |
 | `mega.maxConnections` | `1` | Conexiones simultaneas por descarga de Mega. |
 
 ### Limites (`limits`)

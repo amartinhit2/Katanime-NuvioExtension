@@ -18,12 +18,16 @@
   "proxyDnsCacheMs": 300000,
   "enrichAliases": true,
   "includeWebFallback": true,
+  "includeAnimeYt": true,
   "verifyMegaFiles": true,
   "requestTimeoutMs": 15000,
   "tmdbApiKey": "",
   "katanime": {
     "baseUrl": "https://katanime.net",
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },
+  "animeyt": {
+    "baseUrl": "https://animeyt.cc"
   },
   "mega": {
     "maxConnections": 1,

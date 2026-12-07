@@ -154,6 +154,8 @@ test('detectHost reconoce los hosts soportados', () => {
   assert.equal(detectHost('https://dsvplay.com/e/abc', 'Doodstream'), 'doodstream')
   assert.equal(detectHost('https://mediafire.com/file/abc/', 'Mediafire'), 'mediafire')
   assert.equal(detectHost('https://example.com/video.mp4', 'Otro'), 'external')
+  // "Omega" no debe confundirse con Mega.
+  assert.equal(detectHost('https://archive.org/download/x/y.mp4', 'Omega'), 'external')
 })
 
 test('hostLabel y typeForUrl devuelven etiquetas utiles', () => {

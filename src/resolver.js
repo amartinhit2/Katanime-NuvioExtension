@@ -16,6 +16,8 @@ const {
   looksLikeEarlierSeason,
   rankCandidates
 } = require('./matcher')
+const { detectHost } = require('./extractors')
+const { isPlayerHost, pickAnimeResult } = require('./animeyt')
 
 const SUPPORTED_PREFIXES = new Set(['tt', 'kitsu', 'mal', 'anilist', 'tmdb', 'katanime'])
 
@@ -187,12 +189,13 @@ function attachPartOffsets(candidates) {
 }
 
 class StreamResolver {
-  constructor({ config, cache, logger, meta, katanime, mega, extractors, proxy }) {
+  constructor({ config, cache, logger, meta, katanime, animeyt, mega, extractors, proxy }) {
     this.config = config
     this.cache = cache
     this.logger = logger
     this.meta = meta
     this.katanime = katanime
+    this.animeyt = animeyt || null
     this.mega = mega
     this.extractors = extractors || null
     this.proxy = proxy || null
@@ -379,6 +382,151 @@ class StreamResolver {
     return streams
   }
 
+  buildAnimeYtTitle(numero, meta, label, quality) {
+    const firstLine = [`AnimeYT ${label}`, quality].filter(Boolean).join(' · ')
+    const mapped = meta.type === 'movie'
+      ? 'Película'
+      : Number(numero) === Number(meta.episode)
+        ? `Cap ${numero}`
+        : `Cap ${numero} (S${meta.season}E${meta.episode})`
+    const secondLine = `${meta.title || 'Anime'} · ${mapped}`
+    return [firstLine, secondLine, 'AnimeYT'].join('\n')
+  }
+
+  async buildAnimeYtStreams({ meta, numero, baseUrl, seenUrls }) {
+    if (!this.animeyt || !this.proxy || this.config.includeAnimeYt === false) return []
+    if (!meta || !meta.title) return []
+
+    const seen = seenUrls || new Set()
+    const queries = [...new Set(
+      [meta.title, ...(meta.aliases || [])]
+        .map((title) => String(title || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    )].slice(0, 3)
+    if (!queries.length) return []
+
+    const batches = await mapLimit(queries, 2, async (query) => {
+      try {
+        return await this.animeyt.search(query)
+      } catch (error) {
+        this.logger.debug(`[resolver] AnimeYT busqueda fallida "${query}": ${error.message}`)
+        return []
+      }
+    })
+
+    const results = []
+    const seenIds = new Set()
+    for (const batch of batches) {
+      for (const result of batch) {
+        if (seenIds.has(result.id)) continue
+        seenIds.add(result.id)
+        results.push(result)
+      }
+    }
+    if (!results.length) return []
+
+    const picked = pickAnimeResult(results, meta)
+    if (!picked) {
+      this.logger.debug(`[resolver] AnimeYT sin coincidencia clara para "${meta.title}"`)
+      return []
+    }
+
+    const anime = picked.result
+    const target = meta.type === 'movie' ? 1 : Number(numero)
+
+    let episode = null
+    try {
+      episode = await this.animeyt.findEpisode(anime.id, target)
+    } catch (error) {
+      this.logger.debug(`[resolver] AnimeYT episodio ${target} de ${anime.title}: ${error.message}`)
+    }
+    if (!episode) return []
+
+    let resolved = { players: [], episodeUrl: episode.url }
+    try {
+      resolved = await this.animeyt.getPlayers(episode.url)
+    } catch (error) {
+      this.logger.debug(`[resolver] AnimeYT reproductores de ${episode.url}: ${error.message}`)
+    }
+
+    const episodeUrl = resolved.episodeUrl || episode.url
+    const players = resolved.players || []
+    if (!players.length) {
+      return [{ name: 'AnimeYT', title: this.buildAnimeYtTitle(target, meta, 'Abrir', ''), externalUrl: episodeUrl }]
+    }
+
+    const limit = Math.max(1, Number(this.config.maxStreams) || 1)
+    const selected = players.slice(0, limit + 3)
+    const collected = []
+
+    const work = mapLimit(selected, 3, async (player, index) => {
+      try {
+        const host = detectHost(player.url, player.label)
+        const label = player.label || 'Enlace'
+        const quality = player.quality || ''
+        let stream = null
+
+        if (host === 'mega') {
+          const token = this.mega.createToken(player.url, `${anime.title}-${target}.mp4`)
+          stream = {
+            name: 'AnimeYT MEGA',
+            title: this.buildAnimeYtTitle(target, meta, 'MEGA', quality),
+            url: `${baseUrl}/mega/${token}`,
+            behaviorHints: { bingeGroup: 'animeyt-mega' }
+          }
+        } else if (!isPlayerHost(player.url) && (player.kind === 'video' || /\.(?:mp4|m3u8)(?:[?#]|$)/i.test(player.url))) {
+          const type = /\.m3u8(?:[?#]|$)/i.test(player.url) ? 'hls' : 'mp4'
+          const token = this.proxy.createToken({
+            url: player.url,
+            headers: { Referer: episodeUrl },
+            name: `${anime.title}-${target}.${type === 'hls' ? 'm3u8' : 'mp4'}`,
+            type
+          })
+          stream = {
+            name: `AnimeYT ${label}`,
+            title: this.buildAnimeYtTitle(target, meta, label, quality),
+            url: `${baseUrl}/proxy/${token}`,
+            behaviorHints: { bingeGroup: 'animeyt' }
+          }
+        } else if (this.extractors) {
+          const extracted = await this.extractors.extract({ host, url: player.url, referer: episodeUrl })
+          if (!extracted || !extracted.url) return null
+          const token = this.proxy.createToken({
+            url: extracted.url,
+            headers: extracted.headers,
+            name: extracted.name,
+            type: extracted.type
+          })
+          stream = {
+            name: `AnimeYT ${extracted.label || label}`,
+            title: this.buildAnimeYtTitle(target, meta, extracted.label || label, quality),
+            url: `${baseUrl}/proxy/${token}`,
+            behaviorHints: { bingeGroup: `animeyt-${extracted.host}` }
+          }
+        }
+
+        if (!stream || !stream.url || seen.has(stream.url)) return null
+        seen.add(stream.url)
+        collected.push({ index, stream })
+        return stream
+      } catch (error) {
+        this.logger.debug(`[resolver] AnimeYT ${player.label || 'fuente'} no resuelto: ${error.message}`)
+        return null
+      }
+    })
+
+    const deadlineMs = Math.min(Math.max(Number(this.config.requestTimeoutMs) || 15000, 8000), 18000)
+    await Promise.race([work.catch(() => {}), sleep(deadlineMs)])
+
+    const ordered = collected.sort((left, right) => left.index - right.index).map((item) => item.stream)
+    if (!ordered.length) {
+      return [{ name: 'AnimeYT', title: this.buildAnimeYtTitle(target, meta, 'Abrir', ''), externalUrl: episodeUrl }]
+    }
+
+    this.logger.info(`[resolver] AnimeYT ${anime.title} ${target} -> ${ordered.length} fuente(s)`)
+    return ordered
+  }
+
   async resolveCatalogItem({ type, parsed, baseUrl, debug = false }) {
     const startedAt = Date.now()
     const slug = parsed.base.slice('katanime:'.length)
@@ -422,24 +570,41 @@ class StreamResolver {
       seasonInfo: extractSeasonInfo(anime.title)
     }
 
-    const streams = []
-    const seenMega = new Set()
-    const externalFallback = { url: null }
+    const ytStreamPromise = this.buildAnimeYtStreams({
+      meta,
+      numero,
+      baseUrl,
+      seenUrls: new Set()
+    }).catch((error) => {
+      this.logger.debug(`[resolver] AnimeYT fallido para ${parsed.base}: ${error.message}`)
+      return []
+    })
+
     const found = await this.buildEpisodeStreams({
       candidate,
       numero,
       meta,
       baseUrl,
-      seenMega,
-      externalFallback
+      seenMega: new Set(),
+      externalFallback: { url: null }
     })
-    streams.push(...found)
+    const ytStreams = await ytStreamPromise
 
-    if (!streams.length && this.config.includeWebFallback && externalFallback.url) {
+    const streams = []
+    const dedupe = new Set()
+    for (const stream of [...ytStreams, ...found]) {
+      if (!stream) continue
+      const key = stream.url || stream.externalUrl || `${stream.name}:${stream.title}`
+      if (dedupe.has(key)) continue
+      dedupe.add(key)
+      streams.push(stream)
+    }
+
+    if (!streams.length && this.config.includeWebFallback) {
       streams.push({
         name: 'Katanime',
         title: 'Abrir en katanime.net (sin Mega disponible)',
-        externalUrl: externalFallback.url
+        externalUrl: candidate.url
       })
     }
 
@@ -491,6 +656,16 @@ class StreamResolver {
       this.logger.info(`[resolver] ${type} ${id}: sin metadatos`)
       return { streams: [], debug: debug ? { id, type, error: 'sin metadatos' } : undefined }
     }
+
+    const ytStreamPromise = this.buildAnimeYtStreams({
+      meta,
+      numero: type === 'movie' ? 1 : Number(meta.episode),
+      baseUrl,
+      seenUrls: new Set()
+    }).catch((error) => {
+      this.logger.debug(`[resolver] AnimeYT fallido para ${id}: ${error.message}`)
+      return []
+    })
 
     const candidates = await this.buildCandidates(meta)
     let ranked = rankCandidates(candidates, meta).slice(0, this.config.maxCandidates)
@@ -546,8 +721,20 @@ class StreamResolver {
       if (streams.length >= this.config.maxStreams) break
     }
 
-    if (!streams.length && this.config.includeWebFallback && externalFallback.url) {
-      streams.push({
+    const ytStreams = await ytStreamPromise
+
+    const combined = []
+    const dedupe = new Set()
+    for (const stream of [...ytStreams, ...streams]) {
+      if (!stream) continue
+      const key = stream.url || stream.externalUrl || `${stream.name}:${stream.title}`
+      if (dedupe.has(key)) continue
+      dedupe.add(key)
+      combined.push(stream)
+    }
+
+    if (!combined.length && this.config.includeWebFallback && externalFallback.url) {
+      combined.push({
         name: 'Katanime',
         title: 'Abrir en katanime.net (sin Mega disponible)',
         externalUrl: externalFallback.url
@@ -555,10 +742,10 @@ class StreamResolver {
     }
 
     const elapsed = Date.now() - startedAt
-    this.logger.info(`[resolver] ${type} ${id} -> ${streams.length} fuente(s) en ${elapsed}ms (${meta.title}${meta.season ? ` S${meta.season}E${meta.episode}` : ''})`)
+    this.logger.info(`[resolver] ${type} ${id} -> ${combined.length} fuente(s) en ${elapsed}ms (${meta.title}${meta.season ? ` S${meta.season}E${meta.episode}` : ''})`)
 
     return {
-      streams: streams.slice(0, this.config.maxStreams),
+      streams: combined.slice(0, this.config.maxStreams),
       debug: debug
         ? {
             id,

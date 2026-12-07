@@ -2,7 +2,7 @@
   "name": "nuvio-katanime-mega",
   "version": "1.4.0",
   "private": true,
-  "description": "Addon Stremio/Nuvio que expone los capitulos de Katanime desde Mega, VOE, FileMoon, Mp4Upload y otros hosts como fuentes reproducibles.",
+  "description": "Addon Stremio/Nuvio que expone los capitulos de Katanime y AnimeYT desde Mega, VOE, FileMoon, Mp4Upload y otros hosts como fuentes reproducibles.",
   "main": "src/index.js",
   "type": "commonjs",
   "scripts": {

@@ -60,7 +60,8 @@ function detectHost(url, name) {
   const label = String(name || '').toLowerCase().replace(/[^a-z0-9.]/g, '')
   const host = safeHostname(url)
 
-  if (label.includes('mega') || /(^|\.)mega\.nz$/.test(host)) return 'mega'
+  // Ojo: "omega" contiene "mega"; solo aceptamos la etiqueta exacta.
+  if (/^mega(?:\.nz)?$/.test(label) || /(^|\.)mega\.nz$/.test(host)) return 'mega'
   if (label.includes('filemoon') || /(^|\.)(bysetayico|filemoon)\./.test(host) || /owphbf24|fpgvjbo/.test(host)) return 'filemoon'
   if (label.includes('mp4upload') || /(^|\.)mp4upload\.com$/.test(host)) return 'mp4upload'
   if (label.includes('streamtape') || /(^|\.)streamtape\.(com|to|net)$/.test(host)) return 'streamtape'
