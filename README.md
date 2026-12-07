@@ -20,7 +20,7 @@ por el proxy.
 - Cada ficha muestra sinopsis, portada, fondo y la lista de episodios con miniatura.
 - Aparece como una fuente mas en la lista de reproductores del episodio o pelicula.
 - Fuentes soportadas: **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
-  **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream** y **Mediafire**.
+  **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream**, **Mediafire** y **AnimeYT**.
 - Soporta IDs de **Cinemeta/IMDb** (`tt...`), **Kitsu**, **MyAnimeList**, **AniList**
   y **TMDB**.
 - Resuelve temporadas por nombre, por numero absoluto y por partes/cours.

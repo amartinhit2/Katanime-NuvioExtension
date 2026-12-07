@@ -16,6 +16,7 @@ const HOST_LABELS = {
   hexupload: 'Hexupload',
   doodstream: 'Doodstream',
   mediafire: 'Mediafire',
+  animeyt: 'AnimeYT',
   external: 'Enlace'
 }
 
@@ -67,6 +68,7 @@ function detectHost(url, name) {
   if (label.includes('hexupload') || label.includes('hexload') || /(^|\.)(hexupload|hexload)\./.test(host)) return 'hexupload'
   if (label.includes('dood') || /(^|\.)(doodstream|dood|dsvplay|playmogo|d000d)\./.test(host)) return 'doodstream'
   if (label.includes('mediafire') || /(^|\.)mediafire\.com$/.test(host)) return 'mediafire'
+  if (label.includes('animeyt') || /(^|\.)animeyt\.cc$/.test(host)) return 'animeyt'
   if (label.includes('voe') || /(^|\.)voe\.sx$/.test(host)) return 'voe'
 
   return 'external'
@@ -695,6 +697,45 @@ async function extractFilemoon(service, url, referer) {
 }
 
 // ---------------------------------------------------------------------------
+// AnimeYT
+// ---------------------------------------------------------------------------
+
+function parseAnimeYtHtml(html) {
+  const text = String(html)
+  // Buscar el src del player en iframes o scripts
+  const iframeMatch = /<iframe[^>]*src=["']([^"']+)["'][^>]*>/i.exec(text)
+  if (iframeMatch) {
+    const url = normalizeMediaUrl(iframeMatch[1])
+    if (url) return { url, type: typeForUrl(url) }
+  }
+  // Buscar fuentes directas en scripts embebidos
+  const mediaMatch = /["'](https?:\/\/[^"']+\.(?:mp4|m3u8)(?:\?[^"']*)?)["']/i.exec(text)
+  if (mediaMatch) {
+    const url = normalizeMediaUrl(mediaMatch[1])
+    if (url) return { url, type: typeForUrl(url) }
+  }
+  // Buscar en el objeto sources o player config
+  const sourcesMatch = /["']?sources["']?\s*:\s*\[([\s\S]*?)\]/i.exec(text)
+  if (sourcesMatch) {
+    const found = parseSourcesJson(text)
+    if (found) return found
+  }
+  return null
+}
+
+async function extractAnimeYt(service, url, referer) {
+  const { response, text } = await service.http.text(url, { referer })
+  const parsed = parseAnimeYtHtml(text)
+  if (!parsed) throw new Error('AnimeYT: no se encontro el enlace de video')
+
+  const pageUrl = response.url || url
+  return {
+    ...parsed,
+    headers: { Referer: pageUrl, Origin: new URL(pageUrl).origin }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Servicio
 // ---------------------------------------------------------------------------
 
@@ -706,7 +747,8 @@ const EXTRACTORS = {
   lulustream: extractGeneric,
   hexupload: extractGeneric,
   doodstream: extractDoodstream,
-  mediafire: extractMediafire
+  mediafire: extractMediafire,
+  animeyt: extractAnimeYt
 }
 
 class ExtractorService {
