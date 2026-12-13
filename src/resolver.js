@@ -18,6 +18,7 @@ const {
 } = require('./matcher')
 const { detectHost } = require('./extractors')
 const { isPlayerHost, pickAnimeResult } = require('./animeyt')
+const { isPlayerHost: isPlayerHostAv1, pickAnimeResult: pickAnimeResultAv1 } = require('./animeav1')
 
 const SUPPORTED_PREFIXES = new Set(['tt', 'kitsu', 'mal', 'anilist', 'tmdb', 'katanime'])
 
@@ -189,13 +190,14 @@ function attachPartOffsets(candidates) {
 }
 
 class StreamResolver {
-  constructor({ config, cache, logger, meta, katanime, animeyt, mega, extractors, proxy }) {
+  constructor({ config, cache, logger, meta, katanime, animeyt, animeav1, mega, extractors, proxy }) {
     this.config = config
     this.cache = cache
     this.logger = logger
     this.meta = meta
     this.katanime = katanime
     this.animeyt = animeyt || null
+    this.animeav1 = animeav1 || null
     this.mega = mega
     this.extractors = extractors || null
     this.proxy = proxy || null
@@ -527,6 +529,171 @@ class StreamResolver {
     return ordered
   }
 
+  buildAnimeAv1Title(numero, meta, label, quality) {
+    const firstLine = [`AnimeAV1 ${label}`, quality].filter(Boolean).join(' · ')
+    const mapped = meta.type === 'movie'
+      ? 'Película'
+      : Number(numero) === Number(meta.episode)
+        ? `Cap ${numero}`
+        : `Cap ${numero} (S${meta.season}E${meta.episode})`
+    const secondLine = `${meta.title || 'Anime'} · ${mapped}`
+    return [firstLine, secondLine, 'AnimeAV1'].join('\n')
+  }
+
+  async buildAnimeAv1Streams({ meta, numero, baseUrl, seenUrls }) {
+    if (!this.animeav1 || !this.proxy || this.config.includeAnimeAv1 === false) return []
+    if (!meta || !meta.title) return []
+
+    this.logger.info(`[resolver] AnimeAV1 buscando "${meta.title}" ep ${numero}`)
+
+    const seen = seenUrls || new Set()
+    const queries = [...new Set(
+      [meta.title, ...(meta.aliases || [])]
+        .map((title) => String(title || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    )].slice(0, 3)
+    if (!queries.length) return []
+
+    // Search animeav1 catalog
+    let allResults = []
+    for (const query of queries) {
+      try {
+        const results = await this.animeav1.search(query)
+        for (const r of results) {
+          if (!allResults.some(existing => existing.id === r.id)) {
+            allResults.push(r)
+          }
+        }
+      } catch (error) {
+        this.logger.debug(`[resolver] AnimeAV1 búsqueda fallida "${query}": ${error.message}`)
+      }
+    }
+    if (!allResults.length) return []
+
+    const picked = pickAnimeResultAv1(allResults, meta)
+    if (!picked) {
+      this.logger.debug(`[resolver] AnimeAV1 sin coincidencia clara para "${meta.title}"`)
+      return []
+    }
+
+    const anime = picked.result
+    this.logger.info(`[resolver] AnimeAV1 seleccionado: ${anime.title} (${anime.slug})`)
+    
+    // Get full anime data with episodes
+    let fullAnime = null
+    try {
+      fullAnime = await this.animeav1.getAnime(anime.slug)
+    } catch (error) {
+      this.logger.debug(`[resolver] AnimeAV1 ficha ${anime.slug}: ${error.message}`)
+    }
+    if (!fullAnime) {
+      this.logger.debug(`[resolver] AnimeAV1 ficha no encontrada para ${anime.slug}`)
+      return []
+    }
+
+    // Find the target episode
+    let episode = null
+    try {
+      // Don't filter by targetSeason - AnimeAV1 may have different season numbering
+      this.logger.debug(`[resolver] AnimeAV1 buscando episodio ${numero} en ${fullAnime.title} (${fullAnime.episodes.length} episodios)`)
+      episode = await this.animeav1.findEpisode(fullAnime, Number(numero), null)
+    } catch (error) {
+      this.logger.debug(`[resolver] AnimeAV1 episodio ${numero} de ${anime.title}: ${error.message}`)
+    }
+    if (!episode) {
+      this.logger.debug(`[resolver] AnimeAV1 episodio ${numero} no encontrado en ${anime.title}`)
+      return []
+    }
+    this.logger.info(`[resolver] AnimeAV1 episodio encontrado: ${episode.numero} (S${episode.season})`)
+    
+    // Get embeds and downloads for this episode
+    let episodeData = { embeds: [], downloads: [] }
+    try {
+      episodeData = await this.animeav1.getEpisode(anime.slug, episode.numero)
+      this.logger.info(`[resolver] AnimeAV1 fuentes: ${episodeData.embeds.length} embeds, ${episodeData.downloads.length} downloads`)
+    } catch (error) {
+      this.logger.debug(`[resolver] AnimeAV1 fuentes episodio ${episode.url}: ${error.message}`)
+    }
+
+    const allSources = [...(episodeData.embeds || []), ...(episodeData.downloads || [])]
+    if (!allSources.length) {
+      this.logger.debug(`[resolver] AnimeAV1 sin fuentes reproducibles para ${anime.title} ${episode.numero}`)
+      return [{ name: 'AnimeAV1', title: this.buildAnimeAv1Title(episode.numero, meta, 'Abrir', ''), externalUrl: episode.url }]
+    }
+    this.logger.info(`[resolver] AnimeAV1 procesando ${allSources.length} fuentes totales`)
+
+    const limit = Math.max(1, Number(this.config.maxStreams) || 1)
+    const selected = allSources.slice(0, limit + 3)
+    const collected = []
+
+    const work = mapLimit(selected, 3, async (source, index) => {
+      try {
+        const host = detectHost(source.url, source.server)
+        const label = source.server || 'Enlace'
+        const quality = '' // animeav1 doesn't provide quality in the API
+        let stream = null
+
+        if (host === 'mega') {
+          const token = this.mega.createToken(source.url, `${anime.title}-${episode.numero}.mp4`)
+          stream = {
+            name: 'AnimeAV1 MEGA',
+            title: this.buildAnimeAv1Title(episode.numero, meta, 'MEGA', quality),
+            url: `${baseUrl}/mega/${token}`,
+            behaviorHints: { bingeGroup: 'animeav1-mega' }
+          }
+        } else if (!isPlayerHostAv1(source.url) && (/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(source.url))) {
+          const type = /\.m3u8(?:[?#]|$)/i.test(source.url) ? 'hls' : 'mp4'
+          const token = this.proxy.createToken({
+            url: source.url,
+            headers: { Referer: episode.url },
+            name: `${anime.title}-${episode.numero}.${type === 'hls' ? 'm3u8' : 'mp4'}`,
+            type
+          })
+          stream = {
+            name: `AnimeAV1 ${label}`,
+            title: this.buildAnimeAv1Title(episode.numero, meta, label, quality),
+            url: `${baseUrl}/proxy/${token}`,
+            behaviorHints: { bingeGroup: 'animeav1' }
+          }
+        } else if (this.extractors) {
+          const extracted = await this.extractors.extract({ host, url: source.url, referer: episode.url })
+          if (!extracted || !extracted.url) return null
+          const token = this.proxy.createToken({
+            url: extracted.url,
+            headers: extracted.headers,
+            name: extracted.name,
+            type: extracted.type
+          })
+          stream = {
+            name: `AnimeAV1 ${extracted.label || label}`,
+            title: this.buildAnimeAv1Title(episode.numero, meta, extracted.label || label, quality),
+            url: `${baseUrl}/proxy/${token}`,
+            behaviorHints: { bingeGroup: `animeav1-${extracted.host}` }
+          }
+        }
+
+        if (!stream || !stream.url || seen.has(stream.url)) return null
+        seen.add(stream.url)
+        collected.push({ index, stream })
+        return stream
+      } catch (error) {
+        this.logger.debug(`[resolver] AnimeAV1 ${source.server || 'fuente'} no resuelto: ${error.message}`)
+        return null
+      }
+    })
+
+    const deadlineMs = Math.min(Math.max(Number(this.config.requestTimeoutMs) || 15000, 8000), 18000)
+    await Promise.race([work.catch(() => {}), sleep(deadlineMs)])
+
+    const ordered = collected.sort((left, right) => left.index - right.index).map((item) => item.stream)
+    if (!ordered.length) {
+      return [{ name: 'AnimeAV1', title: this.buildAnimeAv1Title(episode.numero, meta, 'Abrir', ''), externalUrl: episode.url }]
+    }
+
+    this.logger.info(`[resolver] AnimeAV1 ${anime.title} ${episode.numero} -> ${ordered.length} fuente(s)`)
+    return ordered
+  }
+
   async resolveCatalogItem({ type, parsed, baseUrl, debug = false }) {
     const startedAt = Date.now()
     const slug = parsed.base.slice('katanime:'.length)
@@ -580,6 +747,16 @@ class StreamResolver {
       return []
     })
 
+    const av1StreamPromise = this.buildAnimeAv1Streams({
+      meta,
+      numero,
+      baseUrl,
+      seenUrls: new Set()
+    }).catch((error) => {
+      this.logger.debug(`[resolver] AnimeAV1 fallido para ${parsed.base}: ${error.message}`)
+      return []
+    })
+
     const found = await this.buildEpisodeStreams({
       candidate,
       numero,
@@ -589,10 +766,11 @@ class StreamResolver {
       externalFallback: { url: null }
     })
     const ytStreams = await ytStreamPromise
+    const av1Streams = await av1StreamPromise
 
     const streams = []
     const dedupe = new Set()
-    for (const stream of [...ytStreams, ...found]) {
+    for (const stream of [...av1Streams, ...ytStreams, ...found]) {
       if (!stream) continue
       const key = stream.url || stream.externalUrl || `${stream.name}:${stream.title}`
       if (dedupe.has(key)) continue
@@ -667,6 +845,16 @@ class StreamResolver {
       return []
     })
 
+    const av1StreamPromise = this.buildAnimeAv1Streams({
+      meta,
+      numero: type === 'movie' ? 1 : Number(meta.episode),
+      baseUrl,
+      seenUrls: new Set()
+    }).catch((error) => {
+      this.logger.debug(`[resolver] AnimeAV1 fallido para ${id}: ${error.message}`)
+      return []
+    })
+
     const candidates = await this.buildCandidates(meta)
     let ranked = rankCandidates(candidates, meta).slice(0, this.config.maxCandidates)
 
@@ -722,10 +910,11 @@ class StreamResolver {
     }
 
     const ytStreams = await ytStreamPromise
+    const av1Streams = await av1StreamPromise
 
     const combined = []
     const dedupe = new Set()
-    for (const stream of [...ytStreams, ...streams]) {
+    for (const stream of [...av1Streams, ...ytStreams, ...streams]) {
       if (!stream) continue
       const key = stream.url || stream.externalUrl || `${stream.name}:${stream.title}`
       if (dedupe.has(key)) continue

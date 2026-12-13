@@ -29,6 +29,7 @@ const DEFAULTS = {
   enrichAliases: true,
   includeWebFallback: true,
   includeAnimeYt: true,
+  includeAnimeAv1: true,
   verifyMegaFiles: true,
   requestTimeoutMs: 15000,
   tmdbApiKey: '',
@@ -38,6 +39,9 @@ const DEFAULTS = {
   },
   animeyt: {
     baseUrl: 'https://animeyt.cc'
+  },
+  animeav1: {
+    baseUrl: 'https://animeav1.com'
   },
   mega: {
     maxConnections: 1,

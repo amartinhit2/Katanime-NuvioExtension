@@ -1,7 +1,7 @@
 # Katanime Mega
 
 Addon para **Nuvio** y **Stremio** que busca los episodios de anime publicados en
-[Katanime](https://katanime.net/) y [AnimeYT](https://animeyt.cc/) y los expone
+[Katanime](https://katanime.net/), [AnimeYT](https://animeyt.cc/) y [AnimeAV1](https://animeav1.com/) y los expone
 como fuentes seleccionables desde **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
 **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream** y **Mediafire**.
 
@@ -20,10 +20,14 @@ por el proxy.
 - Cada ficha muestra sinopsis, portada, fondo y la lista de episodios con miniatura.
 - Aparece como una fuente mas en la lista de reproductores del episodio o pelicula.
 - Fuentes soportadas: **Mega**, **VOE**, **FileMoon**, **Mp4Upload**,
-  **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream**, **Mediafire** y **AnimeYT**.
+  **Streamtape**, **LuluStream**, **Hexupload**, **Doodstream**, **Mediafire**,
+  **AnimeYT** y **AnimeAV1**.
 - Integra **AnimeYT** como proveedor adicional: busca la serie o pelicula, localiza
   el episodio y agrega sus reproductores (Mega, MP4/HLS directos y hosts conocidos)
   a la misma lista de fuentes de Katanime.
+- Integra **AnimeAV1** como proveedor adicional: usa su API SvelteKit (`__data.json`)
+  para obtener embeds (HLS, Voe, Byse, MP4Upload) y descargas (Mega, 1Fichier, MP4Upload),
+  y los expone como fuentes reproducibles.
 - Soporta IDs de **Cinemeta/IMDb** (`tt...`), **Kitsu**, **MyAnimeList**, **AniList**
   y **TMDB**.
 - Resuelve temporadas por nombre, por numero absoluto y por partes/cours.
@@ -123,11 +127,13 @@ se sube al repositorio (esta en `.gitignore`).
 | `enrichAliases` | `true` | Completa titulos alternativos con AniList/Kitsu/Jikan. |
 | `includeWebFallback` | `true` | Si no hay fuentes, devuelve un enlace web a Katanime. |
 | `includeAnimeYt` | `true` | Agrega las fuentes de AnimeYT a cada episodio o pelicula. |
+| `includeAnimeAv1` | `true` | Agrega las fuentes de AnimeAV1 a cada episodio o pelicula. |
 | `verifyMegaFiles` | `true` | Comprueba nombre y tamano del archivo en Mega antes de devolverlo. |
 | `requestTimeoutMs` | `15000` | Timeout de las peticiones HTTP salientes. |
 | `tmdbApiKey` | vacio | API key o token Bearer de TMDB para IDs `tmdb:...`. |
 | `katanime.baseUrl` | `https://katanime.net` | URL base del sitio. |
 | `animeyt.baseUrl` | `https://animeyt.cc` | URL base de AnimeYT. |
+| `animeav1.baseUrl` | `https://animeav1.com` | URL base de AnimeAV1. |
 | `mega.maxConnections` | `1` | Conexiones simultaneas por descarga de Mega. |
 
 ### Limites (`limits`)

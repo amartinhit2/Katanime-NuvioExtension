@@ -7,6 +7,7 @@ const { TtlCache } = require('./cache')
 const { KatanimeCatalog, parseCatalogExtra, slugFromCatalogId } = require('./catalog')
 const { loadConfig } = require('./config')
 const { AnimeYTClient } = require('./animeyt')
+const { AnimeAV1Client } = require('./animeav1')
 const { Guard, clientIp } = require('./guard')
 const { HttpClient } = require('./http')
 const { KatanimeClient } = require('./katanime')
@@ -46,15 +47,16 @@ function createServices(config, logger) {
   })
   const katanime = new KatanimeClient({ config, http: httpClient, cache, logger })
   const animeyt = new AnimeYTClient({ config, http: httpClient, cache, logger })
+  const animeav1 = new AnimeAV1Client({ config, http: httpClient, cache, logger })
   const meta = new MetaResolver({ config, cache, logger })
   const mega = new MegaService({ config, cache, logger })
   const catalog = new KatanimeCatalog({ config, http: httpClient, cache, logger, katanime })
   const extractors = new ExtractorService({ config, http: extractorHttp, cache, logger })
   const proxy = new ProxyService({ config, cache, logger })
-  const resolver = new StreamResolver({ config, cache, logger, meta, katanime, animeyt, mega, extractors, proxy })
+  const resolver = new StreamResolver({ config, cache, logger, meta, katanime, animeyt, animeav1, mega, extractors, proxy })
   const guard = new Guard({ config, logger })
 
-  return { cache, http: httpClient, katanime, animeyt, meta, mega, catalog, extractors, proxy, resolver, guard }
+  return { cache, http: httpClient, katanime, animeyt, animeav1, meta, mega, catalog, extractors, proxy, resolver, guard }
 }
 
 function corsHeaders() {
